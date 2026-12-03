@@ -24,3 +24,10 @@
 
 -keep class llm.miband.littlewhite.hook.Bridge { *; }
 -keep class llm.miband.littlewhite.hook.FastXiaoaiEngine { *; }
+
+# 语音聆听延长：反射/Hook 装配的类需保留原名
+-keep class llm.miband.littlewhite.hook.AsrTuningHook { *; }
+-keep class llm.miband.littlewhite.hook.AsrTuningRules { *; }
+-keep class llm.miband.littlewhite.hook.AsrDirectiveRewriter { *; }
+-keep class llm.miband.littlewhite.hook.AsrUpstreamRewriter { *; }
+-keep class llm.miband.littlewhite.hook.AsrDiagnostics { *; }

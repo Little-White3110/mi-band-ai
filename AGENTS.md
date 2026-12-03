@@ -58,7 +58,12 @@ mi-band-ai/
 │           │   ├── VoiceAssistHook.kt # com.miui.voiceassist 注入入口（主进程起 server + fast 捕获 hook）
 │           │   ├── XiaoaiAgentServer.kt # voiceassist 侧：miclaw(osbot) 会话 + fast 分派 + TCP server
 │           │   ├── XiaoaiAgentClient.kt # com.mi.health 侧：经桥向 voiceassist 请求回答
-│           │   └── FastXiaoaiEngine.kt # fast 档：sendNlpRequest 注入 + 流式聚合 + 回显过滤 + 清洗
+│           │   ├── FastXiaoaiEngine.kt # fast 档：sendNlpRequest 注入 + 流式聚合 + 回显过滤 + 清洗
+│           │   ├── AsrDiagnostics.kt   # 语音链路诊断：宿主 AIVS 类探测 + 会话消息时间线（纯观测）
+│           │   ├── AsrTuningRules.kt   # AIVS 引擎配置改写规则（键名表 + 倍率放大纯函数）
+│           │   ├── AsrTuningHook.kt    # 抓手1：Hook 宿主 AivsConfig 读取点（静音阈值/录音上限）
+│           │   ├── AsrDirectiveRewriter.kt # 抓手2：入站 ExpectSpeech/ExtendSpeech 时长放大（纯函数）
+│           │   └── AsrUpstreamRewriter.kt  # 抓手3：出站 Recognize.asr 调参放大（纯函数）
 │           ├── log/LogCollector.kt   # 日志收集（环形缓冲+文件，自动脱敏）
 │           └── ui/                   # Miuix 设置页
 │               ├── SettingsScreen.kt          # 主设置页（4 Tab，含「用手端小爱」开关+引擎下拉+状态卡片）
@@ -220,4 +225,10 @@ mi-band-ai/
   - miclaw 档链路正确但受小米账号登录态限制（当前测试机登录过期返回 `40001`，重登后可用）；
 
 - 已知约束：fast 依赖混淆类名（OTA 脆弱，失效自动回退）；voiceassist 主进程需存活（省电回收后需唤醒）；同一 query 偶发被双 hook 重复注入（单槽 waiter，句末完成已缓解）。
+
+- 语音聆听延长档（新增，2026-09-04 计划落地，见 `docs/superpowers/plans/2026-09-04-asr-listen-window.md`）：
+  - 四个抓手全部实现并编译通过：①Hook 宿主 `AivsConfig` 读取点放大静音阈值/录音上限（`AsrTuningHook`）；②放大入站 `ExpectSpeech/ExtendSpeech` 时长（`AsrDirectiveRewriter`）；③放大出站 `Recognize.asr` 调参（`AsrUpstreamRewriter`）；④合并同 `dialog_id` 多段识别文本（`WebSocketInterceptor.mergeQuery`，**默认开启**，修复"覆盖丢句"缺陷）；
+  - 设置页新增「语音聆听时长」分组（延长聆听开关/停顿容忍度/录音上限/多段合并/诊断日志）；
+  - 默认值：`asr_extend_enabled=false`（保持现有行为）、`asr_extend_factor=2.5`、`asr_max_audio_seconds=60`、`asr_merge_segments=true`、`asr_diag=false`；
+  - **真机取证待执行**（实施时未连接设备）：`AivsConfig` 是否存在、端点判定归属（H1–H4）、各抓手是否真生效，均需按 `docs/reverse-notes.md` 第九节的取证命令与判定表回填；全部抓手异常隔离、开关可回退。
 

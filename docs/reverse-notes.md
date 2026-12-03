@@ -356,3 +356,60 @@ aapt2 dump xmltree device_mihealth.apk --file res/8GD.xml
 4. 加密模式 `connection.enable_lite_crypt` 默认为 `false`（明文传输）
 5. 认证使用 OAuth 2.0 + client_id/client_secret 模式
 6. 应用通过 `debug-overrides` 信任用户证书，HTTPS 抓包不需要额外配置
+
+## 九、语音聆听窗口取证（2026-09-04）
+
+> 实施计划：`docs/superpowers/plans/2026-09-04-asr-listen-window.md`（10 个 Task 全部落地，commit 区间
+> `6f68cb0..1026860`）。本节按计划要求记录取证结论；**真机证据待回填**——实施时本机未连接 adb 设备，
+> 所有 Task 的真机验证步骤（安装、logcat 抓取、G1/G2 判定）尚未执行。以下先记录已完成的工程证据
+> 与待执行取证命令，避免后人误判"已真机验证"。
+
+### 已完成的工程证据
+
+1. **AIVS 键字面量核验**（Task 0，对 `.pentest` 产物 `com/xiaomi/ai/core/AivsConfig.java` 实跑
+   Select-String）：`asr.max_audio_seconds`、`asr.minsil`、`asr.minvoice`、`asr.maxvoice`、
+   `continuousdialog.head_timeout`、`continuousdialog.pause_timeout`、`continuousdialog.max_segment_num`、
+   `continuousdialog.enable_timeout` 全部存在，与 `AsrTuningRules.kt` 常量一致。
+2. **访问器签名核验**（Task 0）：`AivsConfig` 存在 `getInt(String)`、`getInt(String,int)`、
+   `getBoolean(String)`、`getBoolean(String,boolean)`、`containsKey(String)`，
+   `AsrTuningHook` 的三个反射 Hook（getInt/containsKey/getBoolean）签名匹配。
+3. **编译门**：每个 Task 交付后主会话以 `.\gradlew :app:compileDebugKotlin --rerun` 独立复跑，
+   全部 `BUILD SUCCESSFUL`；Task 10 另跑 `assembleRelease`（含混淆）验证 keep 规则。
+4. **配置默认值**（`ConfigKeys.kt`）：`asr_extend_enabled=false`、`asr_extend_factor="2.5"`、
+   `asr_max_audio_seconds=60`、`asr_merge_segments=true`、`asr_diag=false`——
+   全部新开关默认不改变现有行为。
+
+### 待回填的真机证据（G1/G2 决策门）
+
+按计划，宿主 `com.mi.health` 是否内嵌 `AivsConfig`/`Channel`/`ContinuousDialogHelper`、
+会话中是否出现 `ExpectSpeech`/`StopCapture`、同一 `dialog_id` 是否出现多条 `is_final=true`，
+须由真机取证判定。执行步骤：
+
+```powershell
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+# 设置页开启「语音链路诊断日志」，重启 com.mi.health
+adb logcat | Select-String "ASR-DIAG"
+```
+
+判定表（引自计划决策门 G1/G2）：
+
+| 观测结果 | 结论 | 动作 |
+| --- | --- | --- |
+| `AivsConfig=true` | 抓手 1 可用 | Task 5 已交付（代码在，开关关闭时零影响） |
+| `AivsConfig=false` | 宿主未内嵌该 SDK 或已混淆 | 抓手 1 自动降级（`AsrTuningHook.install()` 返回 false），依赖 Task 6/7/8 |
+| 出现 `ExpectSpeech` 带时长字段 | 抓手 2 可用 | Task 6 已交付；日志出现「聆听窗口已放大」即生效 |
+| 只出现 `StopCapture`、无 `ExpectSpeech` | 停止由云端强制下达 | 抓手 2 空转（开关默认关），主押抓手 4 |
+| 同一 `dlg` ≥2 条 `is_final=true` | 多段采集成立 | 抓手 4（`asr_merge_segments` 默认开启）即主修复 |
+| 全程无 `ASR-DIAG in` 行 | 入站 Hook 未命中该会话 | 停止本计划，先重做链路归属验证 |
+
+### 四个抓手的落地清单
+
+| 抓手 | 文件 | 开关 | 真机验证状态 |
+| --- | --- | --- | --- |
+| 1 改写宿主 AivsConfig 静音阈值/录音上限 | `AsrTuningHook.kt` / `AsrTuningRules.kt` | `asr_extend_enabled` | 待真机（看 `ASR-DIAG tune` 行） |
+| 2 放大入站 ExpectSpeech/ExtendSpeech 时长 | `AsrDirectiveRewriter.kt` | `asr_extend_enabled` | 待真机（看「聆听窗口已放大」） |
+| 3 放大出站 Recognize.asr 调参 | `AsrUpstreamRewriter.kt` | `asr_extend_enabled` | 待真机（看 `ASR-DIAG tune-out` 行） |
+| 4 合并同 dialog_id 多段识别文本 | `WebSocketInterceptor.kt`（`mergeQuery`） | `asr_merge_segments`（默认开） | 待真机（看「合并多段识别」行） |
+
+若取证显示提前停止由手环固件决定（H1：入站无任何聆听类指令、且 `AivsConfig=false`），
+则协议层不可控，后续方向记为"RCSP 蓝牙层保持采集"，不得用延长等待时间掩盖。
