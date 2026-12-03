@@ -81,6 +81,23 @@ object ConfigKeys {
     /** 手端小爱回答引擎："miclaw"(osbot大模型) / "fast"(手机端传统云端) */
     const val KEY_XIAOAI_ENGINE = "xiaoai_engine"
 
+    // ---------- 语音聆听时长键（延长识别窗口，见 docs/superpowers/plans/2026-09-04-asr-listen-window.md）----------
+
+    /** 延长聆听总开关：开启后按倍率放大宿主 AIVS 的静音阈值与录音上限 */
+    const val KEY_ASR_EXTEND_ENABLED = "asr_extend_enabled"
+
+    /** 静音阈值放大倍率（Float 以 String 存，沿用温度项的存储约定） */
+    const val KEY_ASR_EXTEND_FACTOR = "asr_extend_factor"
+
+    /** 单次录音上限（秒）：语义明确，直接用绝对值覆盖 asr.max_audio_seconds */
+    const val KEY_ASR_MAX_AUDIO_SECONDS = "asr_max_audio_seconds"
+
+    /** 同 dialog_id 多段识别文本合并开关 */
+    const val KEY_ASR_MERGE_SEGMENTS = "asr_merge_segments"
+
+    /** 语音链路诊断日志开关：记录会话内全部 AIVS 消息名与时长字段，用于定位端点判定归属 */
+    const val KEY_ASR_DIAG = "asr_diag"
+
     // ---------- dsh-Go Agent 派发 ----------
     /** dsh-Go 派发总开关（默认关闭） */
     const val KEY_DSHGO_ENABLED = "dshgo_enabled"
@@ -226,6 +243,22 @@ object ConfigKeys {
 
     /** 手端小爱默认引擎：miclaw（osbot 大模型） */
     const val DEFAULT_XIAOAI_ENGINE = "miclaw"
+
+    // ---------- 语音聆听时长默认值 ----------
+    /** 延长聆听默认关闭：保持现有行为，用户显式开启才改写宿主引擎配置 */
+    const val DEFAULT_ASR_EXTEND_ENABLED = false
+
+    /** 默认 2.5 倍：足以覆盖"想一下再说"的常见停顿，又不至于让会话长期不结束 */
+    const val DEFAULT_ASR_EXTEND_FACTOR = "2.5"
+
+    /** 录音上限默认放宽到 60 秒（宿主 Channel 兜底值为 30 秒） */
+    const val DEFAULT_ASR_MAX_AUDIO_SECONDS = 60
+
+    /** 多段合并默认开启：修复同 dialog_id 覆盖丢句缺陷，与延长聆听开关无耦合 */
+    const val DEFAULT_ASR_MERGE_SEGMENTS = true
+
+    /** 诊断日志默认关闭：仅在排查期开启，避免长期写盘 */
+    const val DEFAULT_ASR_DIAG = false
 
     /** dsh-Go 派发总开关默认关闭（保持现有行为，用户显式开启） */
     const val DEFAULT_DSHGO_ENABLED = false
