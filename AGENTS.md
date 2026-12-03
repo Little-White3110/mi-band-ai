@@ -230,5 +230,5 @@ mi-band-ai/
   - 四个抓手全部实现并编译通过：①Hook 宿主 `AivsConfig` 读取点放大静音阈值/录音上限（`AsrTuningHook`）；②放大入站 `ExpectSpeech/ExtendSpeech` 时长（`AsrDirectiveRewriter`）；③放大出站 `Recognize.asr` 调参（`AsrUpstreamRewriter`）；④合并同 `dialog_id` 多段识别文本（`WebSocketInterceptor.mergeQuery`，**默认开启**，修复"覆盖丢句"缺陷）；
   - 设置页新增「语音聆听时长」分组（延长聆听开关/停顿容忍度/录音上限/多段合并/诊断日志）；
   - 默认值：`asr_extend_enabled=false`（保持现有行为）、`asr_extend_factor=2.5`、`asr_max_audio_seconds=60`、`asr_merge_segments=true`、`asr_diag=false`；
-  - **真机取证待执行**（实施时未连接设备）：`AivsConfig` 是否存在、端点判定归属（H1–H4）、各抓手是否真生效，均需按 `docs/reverse-notes.md` 第九节的取证命令与判定表回填；全部抓手异常隔离、开关可回退。
+  - **真机取证已完成（2026-12-03）**：probe 证实宿主无 `AivsConfig`/`Channel`（配置容器实为混淆类 `defpackage.f21`，但其唯一消费者 `ContinuousDialogHelper` 为死代码）；全程无入站 `ExpectSpeech`；出站 `Recognize` payload 为空。**症状属 H1（手环固件本地聆听窗口）**——手环经蓝牙 RCSP 下发 type-3/4 命令（stopAudioInput/ClearSession）掐断会话，手机 App 侧无协议点可延长（详见 `docs/reverse-notes.md` 第九节）；后续方向为 RCSP 蓝牙层研究，四个手机侧抓手全部证伪、自动降级，零行为影响。
 

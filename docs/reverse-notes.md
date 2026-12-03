@@ -360,9 +360,9 @@ aapt2 dump xmltree device_mihealth.apk --file res/8GD.xml
 ## 九、语音聆听窗口取证（2026-09-04）
 
 > 实施计划：`docs/superpowers/plans/2026-09-04-asr-listen-window.md`（10 个 Task 全部落地，commit 区间
-> `6f68cb0..1026860`）。本节按计划要求记录取证结论；**真机证据待回填**——实施时本机未连接 adb 设备，
-> 所有 Task 的真机验证步骤（安装、logcat 抓取、G1/G2 判定）尚未执行。以下先记录已完成的工程证据
-> 与待执行取证命令，避免后人误判"已真机验证"。
+> `6f68cb0..1026860`）。**真机取证已于 2026-12-03 23:29 完成**（设备 `6f1adaee`，dlg=8bdfa0c…/83bfde…），
+> 结论：症状属 **H1（手环固件本地聆听窗口）**，手机 App 侧协议点全部证伪，详见本节末「真机取证结果」。
+> 实施过程（2026-12-03 白天）曾因未连接设备而延后真机步骤，先记录工程证据如下。
 
 ### 已完成的工程证据
 
@@ -379,7 +379,7 @@ aapt2 dump xmltree device_mihealth.apk --file res/8GD.xml
    `asr_max_audio_seconds=60`、`asr_merge_segments=true`、`asr_diag=false`——
    全部新开关默认不改变现有行为。
 
-### 待回填的真机证据（G1/G2 决策门）
+### 真机取证执行记录（G1/G2 决策门，2026-12-03 已完成，结论见本节末）
 
 按计划，宿主 `com.mi.health` 是否内嵌 `AivsConfig`/`Channel`/`ContinuousDialogHelper`、
 会话中是否出现 `ExpectSpeech`/`StopCapture`、同一 `dialog_id` 是否出现多条 `is_final=true`，
@@ -406,10 +406,56 @@ adb logcat | Select-String "ASR-DIAG"
 
 | 抓手 | 文件 | 开关 | 真机验证状态 |
 | --- | --- | --- | --- |
-| 1 改写宿主 AivsConfig 静音阈值/录音上限 | `AsrTuningHook.kt` / `AsrTuningRules.kt` | `asr_extend_enabled` | 待真机（看 `ASR-DIAG tune` 行） |
-| 2 放大入站 ExpectSpeech/ExtendSpeech 时长 | `AsrDirectiveRewriter.kt` | `asr_extend_enabled` | 待真机（看「聆听窗口已放大」） |
-| 3 放大出站 Recognize.asr 调参 | `AsrUpstreamRewriter.kt` | `asr_extend_enabled` | 待真机（看 `ASR-DIAG tune-out` 行） |
-| 4 合并同 dialog_id 多段识别文本 | `WebSocketInterceptor.kt`（`mergeQuery`） | `asr_merge_segments`（默认开） | 待真机（看「合并多段识别」行） |
+| 1 改写宿主 AivsConfig 静音阈值/录音上限 | `AsrTuningHook.kt` / `AsrTuningRules.kt` | `asr_extend_enabled` | **证伪**（`AivsConfig=false`，宿主容器为混淆类 `f21` 且消费者死代码） |
+| 2 放大入站 ExpectSpeech/ExtendSpeech 时长 | `AsrDirectiveRewriter.kt` | `asr_extend_enabled` | **证伪**（全程无入站 ExpectSpeech） |
+| 3 放大出站 Recognize.asr 调参 | `AsrUpstreamRewriter.kt` | `asr_extend_enabled` | **证伪**（出站 Recognize payload 为空） |
+| 4 合并同 dialog_id 多段识别文本 | `WebSocketInterceptor.kt`（`mergeQuery`） | `asr_merge_segments`（默认开） | 未触发（两轮会话均单段）；保留为兜底 |
 
 若取证显示提前停止由手环固件决定（H1：入站无任何聆听类指令、且 `AivsConfig=false`），
 则协议层不可控，后续方向记为"RCSP 蓝牙层保持采集"，不得用延长等待时间掩盖。
+
+### 真机取证结果（2026-12-03 23:29 补记，dlg=8bdfa0c…/83bfde…）
+
+**probe 输出（多次一致）**：
+```
+ASR-DIAG probe AivsConfig=false; Channel=false; ContinuousDialogHelper=true; APIUtils=true
+```
+宿主 `com.mi.health` **未内嵌** `AivsConfig`/`Channel`；`ContinuousDialogHelper` 类存在但经全量源码
+检索**无任何构造点（死代码）**——手环蓝牙链路根本不经过它。宿主的 AIVS 配置容器实为混淆类
+`defpackage.f21`（单 Map、同键名：`continuousdialog.head_timeout=3`、`pause_timeout=3`、
+`max_segment_num=2`、`asr.minsil=50`），但其唯一消费者是死代码，无链路意义。
+
+**会话时间线（dlg=8bdfa0c…，健康对照）**：
+```
+t=+0ms     out Recognize（payload 空，无 asr 调参可放大）
+t=+0ms     in  RecognizeResult is_final=false（流式中间结果）
+t=+2692ms  in  RecognizeResult is_final=false
+t=+3128ms  in  RecognizeResult is_final=true   ← 云端判"说完了"
+t=+3111ms  out StopCapture                      ← 客户端上报
+t=+3141ms  Toast 回答已替换 ✓
+```
+停止识别由**云端 ASR 端点判定**发起（is_final），客户端忠实上报。回答替换链路正常。
+
+**会话时间线（dlg=83bfde…，症状现场）**：
+```
+t=+0ms     in  RecognizeResult is_final=false（仅碎片）
+（2.3 秒后）out ClearSession + Cancel + RecognizeStreamFinished ← 无最终结果、无回答
+```
+反编译定位终止发起者：`BluetoothSpeechRecognizerManager.receiveAudioCommand`——**手环经蓝牙
+RCSP 下发命令**，type=3 → `stopAudioInput`、type=4 → `ClearSession`+`interrupt`+`dialogFinish`，
+手机只是忠实中继。`BaseAivsSpeechRecognizerManager`/`BluetoothAivsService` 均无手机侧静音/VAD/
+超时逻辑（仅一个 `asr.enable_new_vad` 配置开关，无消费者路径）。
+
+**G1/G2 最终判定**：
+
+| 抓手 | 判定 | 依据 |
+| --- | --- | --- |
+| 1 AivsConfig 改写 | 证伪 | `AivsConfig=false`；宿主配置容器是混淆类 `f21`，且其唯一消费者 `ContinuousDialogHelper` 是死代码 |
+| 2 入站 ExpectSpeech 放大 | 证伪（不适用） | 全程零条入站 ExpectSpeech/ExtendSpeech |
+| 3 出站 Recognize.asr 放大 | 证伪 | 出站 Recognize payload 为空（`no-payload`），无 asr/tuning_params 字段 |
+| 4 多段合并 | 保留（未触发） | 两轮会话均 0–1 条 is_final=true；仍是不依赖协议假设的兜底，默认开启 |
+
+**结论：症状属 H1（手环固件本地聆听窗口）**——手环在用户停顿时按自身固件计时，超时即下发
+type-3/4 命令掐断会话，手机 App 侧（本模块作用域）无任何可延长该窗口的协议点。预案成立：
+转 RCSP 蓝牙层研究（手环固件/协议逆向），**不得**以手机侧手段掩盖。本模块既有能力
+（回答替换、诊断时间线、多段合并兜底）不受影响。
