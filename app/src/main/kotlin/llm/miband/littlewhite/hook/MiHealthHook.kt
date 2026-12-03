@@ -61,6 +61,9 @@ class MiHealthHook(
     /** Hook 是否已安装（幂等，避免重复注册） */
     private var hooksInstalled = false
 
+    /** 宿主是否存在 com.xiaomi.ai.core.AivsConfig（由 AsrDiagnostics 探测，Task 5 据此决定装不装抓手 1） */
+    private var asrConfigAvailable = false
+
     /**
      * Toast 去重表：dialogId -> 最近一次触发 LLM 替换的时间戳（毫秒）。
      * 主文本层 Hook 与方案 C（readInstruction 兜底）可能命中同一条 Toast，
@@ -75,6 +78,9 @@ class MiHealthHook(
         const val NS_TEMPLATE = "Template"
         const val NAME_TOAST = "Toast"
         const val NAME_GENERAL = "General"
+
+        /** 与“是否继续聆听”直接相关的下行指令：诊断期重点观测对象 */
+        val LISTENING_DIRECTIVES = setOf("ExpectSpeech", "ExtendSpeech", "StopCapture")
 
         /** 目标类候选：defpackage.oav 为混淆类名，版本升级可能变化，按序尝试 */
         val TARGET_CLASS_CANDIDATES = listOf("defpackage.oav")
@@ -109,6 +115,14 @@ class MiHealthHook(
     fun install() {
         // 初始化回答模式状态机（幂等）
         ModeState.init(config)
+
+        // 探测宿主是否内嵌 AIVS 配置容器（抓手 1 的前提），并常驻记录一次
+        asrConfigAvailable = AsrDiagnostics.probeClassLoader(classLoader)
+
+        // 诊断开关打开时，无论延长开关如何都记录会话时间线
+        if (config.getAsrDiag()) {
+            LogCollector.i(tag, "语音诊断已开启（延长聆听=${config.getAsrExtendEnabled()}）")
+        }
 
         // 配置变更监听：启用时自动补装 Hook
         config.registerOnChangeListener { _, _ ->
@@ -253,6 +267,13 @@ class MiHealthHook(
         when {
             // —— 语音识别结果：交给 processor 记录识别文本，随后放行 ——
             msg.namespace == NS_SPEECH_RECOGNIZER && msg.name == NAME_RECOGNIZE_RESULT -> {
+                if (config.getAsrDiag()) AsrDiagnostics.logMessage("in", raw)
+                processor.process(msg)
+                return chain.proceed()
+            }
+            // —— 聆听时长相关下行指令：先观测，再按开关放大（Task 6 接入实际改写）——
+            msg.namespace == NS_SPEECH_RECOGNIZER && msg.name in LISTENING_DIRECTIVES -> {
+                if (config.getAsrDiag()) AsrDiagnostics.logMessage("in", raw)
                 processor.process(msg)
                 return chain.proceed()
             }
