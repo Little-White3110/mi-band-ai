@@ -188,25 +188,7 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         prefs.getString(ConfigKeys.KEY_XIAOAI_ENGINE, ConfigKeys.DEFAULT_XIAOAI_ENGINE)
             ?: ConfigKeys.DEFAULT_XIAOAI_ENGINE
 
-    // ==================== 语音聆听时长 ====================
-
-    /** 延长聆听总开关 */
-    fun getAsrExtendEnabled(): Boolean =
-        prefs.getBoolean(ConfigKeys.KEY_ASR_EXTEND_ENABLED, ConfigKeys.DEFAULT_ASR_EXTEND_ENABLED)
-
-    /**
-     * 静音阈值放大倍率：解析失败或越界时回退默认值，并夹在 [1.0, 6.0]。
-     * 下限 1.0 保证"只放大不缩小"，上限 6.0 防止误填导致会话长期不结束。
-     */
-    fun getAsrExtendFactor(): Float =
-        prefs.getString(ConfigKeys.KEY_ASR_EXTEND_FACTOR, ConfigKeys.DEFAULT_ASR_EXTEND_FACTOR)
-            ?.trim()?.toFloatOrNull()?.coerceIn(1.0f, 6.0f)
-            ?: ConfigKeys.DEFAULT_ASR_EXTEND_FACTOR.toFloat()
-
-    /** 单次录音上限（秒），夹在 [5, 120] */
-    fun getAsrMaxAudioSeconds(): Int =
-        prefs.getInt(ConfigKeys.KEY_ASR_MAX_AUDIO_SECONDS, ConfigKeys.DEFAULT_ASR_MAX_AUDIO_SECONDS)
-            .coerceIn(5, 120)
+    // ==================== 语音识别 ====================
 
     /** 是否合并同一 dialog_id 的多段识别文本 */
     fun getAsrMergeSegments(): Boolean =
@@ -458,22 +440,6 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
     /** 设置手端小爱回答引擎："miclaw" / "fast" */
     fun setXiaoaiEngine(v: String) {
         prefs.edit().putString(ConfigKeys.KEY_XIAOAI_ENGINE, v).apply()
-    }
-
-    /** 设置延长聆听总开关 */
-    fun setAsrExtendEnabled(v: Boolean) {
-        prefs.edit().putBoolean(ConfigKeys.KEY_ASR_EXTEND_ENABLED, v).apply()
-    }
-
-    /** 设置放大倍率（写入前夹到 [1.0, 6.0]） */
-    fun setAsrExtendFactor(v: Float) {
-        val clamped = v.coerceIn(1.0f, 6.0f)
-        prefs.edit().putString(ConfigKeys.KEY_ASR_EXTEND_FACTOR, clamped.toString()).apply()
-    }
-
-    /** 设置单次录音上限（秒，写入前夹到 [5, 120]） */
-    fun setAsrMaxAudioSeconds(v: Int) {
-        prefs.edit().putInt(ConfigKeys.KEY_ASR_MAX_AUDIO_SECONDS, v.coerceIn(5, 120)).apply()
     }
 
     /** 设置多段合并开关 */

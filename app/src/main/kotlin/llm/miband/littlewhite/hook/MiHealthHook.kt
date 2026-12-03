@@ -61,9 +61,6 @@ class MiHealthHook(
     /** Hook 是否已安装（幂等，避免重复注册） */
     private var hooksInstalled = false
 
-    /** 宿主是否存在 com.xiaomi.ai.core.AivsConfig（由 AsrDiagnostics 探测，Task 5 据此决定装不装抓手 1） */
-    private var asrConfigAvailable = false
-
     /**
      * Toast 去重表：dialogId -> 最近一次触发 LLM 替换的时间戳（毫秒）。
      * 主文本层 Hook 与方案 C（readInstruction 兜底）可能命中同一条 Toast，
@@ -78,9 +75,6 @@ class MiHealthHook(
         const val NS_TEMPLATE = "Template"
         const val NAME_TOAST = "Toast"
         const val NAME_GENERAL = "General"
-
-        /** 与“是否继续聆听”直接相关的下行指令：诊断期重点观测对象 */
-        val LISTENING_DIRECTIVES = setOf("ExpectSpeech", "ExtendSpeech", "StopCapture")
 
         /** 目标类候选：defpackage.oav 为混淆类名，版本升级可能变化，按序尝试 */
         val TARGET_CLASS_CANDIDATES = listOf("defpackage.oav")
@@ -116,12 +110,9 @@ class MiHealthHook(
         // 初始化回答模式状态机（幂等）
         ModeState.init(config)
 
-        // 探测宿主是否内嵌 AIVS 配置容器（抓手 1 的前提），并常驻记录一次
-        asrConfigAvailable = AsrDiagnostics.probeClassLoader(classLoader)
-
-        // 诊断开关打开时，无论延长开关如何都记录会话时间线
+        // 诊断开关打开时记录会话时间线
         if (config.getAsrDiag()) {
-            LogCollector.i(tag, "语音诊断已开启（延长聆听=${config.getAsrExtendEnabled()}）")
+            LogCollector.i(tag, "语音诊断已开启")
         }
 
         // 配置变更监听：启用时自动补装 Hook
@@ -157,10 +148,6 @@ class MiHealthHook(
         findTargetMethod()?.let { if (installOne(it)) anyInstalled = true }
         // 2) 方案 C：非混淆稳定的 APIUtils.readInstruction 单点兜底
         if (installReadInstructionHook()) anyInstalled = true
-        // 3) 出站观测：不参与"是否可用"判定（失败仅失去上行视野，不影响回答替换）
-        installToJsonStringHook()
-        // 4) 抓手 1：改写宿主 AIVS 引擎配置（延长聆听）；同样不参与可用性判定
-        if (asrConfigAvailable) AsrTuningHook(module, config, classLoader).install()
 
         // 没有任何 Hook 点装上的话，允许下次配置变更时重试
         if (!anyInstalled) hooksInstalled = false
@@ -255,48 +242,6 @@ class MiHealthHook(
     }
 
     /**
-     * 出站观测点：Hook `com.xiaomi.ai.api.common.APIUtils#toJsonString(Object)`。
-     *
-     * 它是 readInstruction 的对称序列化入口——宿主把 Event/Instruction 序列化成待发字符串，
-     * 因此其【返回值】即上行 JSON 明文。本模块此前完全看不到上行内容，
-     * 无法判断录音时长/ASR 调参是否随 Recognize 事件下发，故先只读观测。
-     *
-     * 本 Task 只记录不改写；Task 7 才在此处接入放大逻辑。
-     *
-     * @return 是否成功安装（类/签名缺失时返回 false，不影响其他 Hook）
-     */
-    private fun installToJsonStringHook(): Boolean = try {
-        val cls = classLoader.loadClass("com.xiaomi.ai.api.common.APIUtils")
-        val method = cls.getDeclaredMethod("toJsonString", Any::class.java)
-        method.isAccessible = true
-        module.hook(method)
-            .setPriority(XposedInterface.PRIORITY_DEFAULT)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .intercept(XposedInterface.Hooker { chain ->
-                val out = chain.proceed()
-                // 仅诊断模式关心上行内容；非字符串返回值（异常路径）直接透传
-                if (out !is String) return@Hooker out
-                if (config.getAsrDiag()) AsrDiagnostics.logMessage("out", out)
-                // 延长聆听开启时放大上行 ASR 调参；失败/无字段一律返回原文
-                if (config.getAsrExtendEnabled()) {
-                    val rewritten = AsrUpstreamRewriter.rewrite(
-                        out, config.getAsrExtendFactor(), config.getAsrMaxAudioSeconds()
-                    )
-                    if (rewritten != null) {
-                        if (config.getAsrDiag()) LogCollector.i(tag, "ASR-DIAG tune-out 上行 ASR 调参已放大")
-                        return@Hooker rewritten
-                    }
-                }
-                out
-            })
-        LogCollector.i(tag, "出站观测 Hook 安装成功: APIUtils#toJsonString(Object)")
-        true
-    } catch (t: Throwable) {
-        LogCollector.w(tag, "出站观测不可用（toJsonString 签名差异）: ${t.message}")
-        false
-    }
-
-    /**
      * 拦截器核心：按消息类型分流处理，所有路径最终都继续执行原方法。
      * @return 原方法（或链中下一个拦截器）的返回值
      */
@@ -315,20 +260,6 @@ class MiHealthHook(
             msg.namespace == NS_SPEECH_RECOGNIZER && msg.name == NAME_RECOGNIZE_RESULT -> {
                 if (config.getAsrDiag()) AsrDiagnostics.logMessage("in", raw)
                 processor.process(msg)
-                return chain.proceed()
-            }
-            // —— 聆听时长相关下行指令：先观测，再按开关放大（Task 6 接入实际改写）——
-            msg.namespace == NS_SPEECH_RECOGNIZER && msg.name in LISTENING_DIRECTIVES -> {
-                if (config.getAsrDiag()) AsrDiagnostics.logMessage("in", raw)
-                processor.process(msg)
-                // 延长聆听开启时放大下行时长字段；未开启/无字段/解析失败一律放行原文
-                if (config.getAsrExtendEnabled()) {
-                    val rewritten = AsrDirectiveRewriter.rewrite(raw, config.getAsrExtendFactor())
-                    if (rewritten != null && rewritten != raw) {
-                        LogCollector.i(tag, "聆听窗口已放大 ${msg.name} dialogId=${msg.dialogId}")
-                        return chain.proceed(replaceArg(args, stringIndex, rewritten))
-                    }
-                }
                 return chain.proceed()
             }
             // —— 小爱回答（Toast / 开关开启时的 General）：阻塞等待 LLM 替换结果，

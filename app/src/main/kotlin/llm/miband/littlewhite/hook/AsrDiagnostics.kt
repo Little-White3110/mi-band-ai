@@ -23,12 +23,6 @@ object AsrDiagnostics {
 
     private const val TAG = "AsrDiag"
 
-    /** 宿主内嵌 AIVS SDK 的类名（非混淆，来自 .pentest 逆向产物） */
-    const val CLASS_AIVS_CONFIG = "com.xiaomi.ai.core.AivsConfig"
-    const val CLASS_CHANNEL = "com.xiaomi.ai.core.Channel"
-    const val CLASS_CONTINUOUS_DIALOG = "com.xiaomi.ai.android.helper.ContinuousDialogHelper"
-    const val CLASS_API_UTILS = "com.xiaomi.ai.api.common.APIUtils"
-
     /** 只关心这些子串命中的 payload 字段，避免整包 JSON 刷爆日志 */
     private val WATCHED = listOf(
         "time", "_ms", "final", "vad", "stop", "segment", "seconds", "timeout", "duration", "offset",
@@ -38,27 +32,6 @@ object AsrDiagnostics {
 
     /** 会话首条消息时间戳：dialogId -> 毫秒，用于输出相对时长，判断静音间隔 */
     private val sessionStartMs = ConcurrentHashMap<String, Long>()
-
-    /** 探测宿主 AIVS 类是否存在，结果一次性输出（幂等） */
-    @Volatile
-    private var probed = false
-
-    /** 探测并记录宿主 AIVS SDK 可用性；返回是否存在 AivsConfig（抓手 1 的前提） */
-    fun probeClassLoader(classLoader: ClassLoader): Boolean {
-        if (probed) return classExists(classLoader, CLASS_AIVS_CONFIG)
-        probed = true
-        val report = listOf(
-            CLASS_AIVS_CONFIG, CLASS_CHANNEL, CLASS_CONTINUOUS_DIALOG, CLASS_API_UTILS,
-        ).joinToString("; ") { "${it.substringAfterLast('.')}=${classExists(classLoader, it)}" }
-        LogCollector.i(TAG, "ASR-DIAG probe $report")
-        return classExists(classLoader, CLASS_AIVS_CONFIG)
-    }
-
-    private fun classExists(classLoader: ClassLoader, name: String): Boolean = try {
-        classLoader.loadClass(name); true
-    } catch (_: Throwable) {
-        false
-    }
 
     /**
      * 记录一条消息（dir 取 "in"/"out"）。

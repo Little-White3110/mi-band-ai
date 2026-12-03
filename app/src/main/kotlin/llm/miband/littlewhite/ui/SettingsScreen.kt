@@ -1277,53 +1277,14 @@ private fun ConfigTabContent(
                 }
             }
 
-            // ---------- 分组 2.5：语音聆听时长 ----------
+            // ---------- 分组 2.5：语音识别 ----------
             item(key = "asrTitle") {
-                SmallTitle("语音聆听时长")
+                SmallTitle("语音识别")
             }
             item(key = "asr") {
                 var refreshTick by remember { mutableStateOf(0) }
                 Card(modifier = Modifier.padding(horizontal = 12.dp)) {
                     key(refreshTick) {
-                        var asrExtend by remember { mutableStateOf(config.getAsrExtendEnabled()) }
-                        SwitchPreference(
-                            title = "延长聆听窗口",
-                            summary = "话没说完就不再识别时开启：放大宿主语音引擎的静音判定阈值与录音上限，容忍中途停顿",
-                            checked = asrExtend,
-                            onCheckedChange = {
-                                asrExtend = it
-                                config.setAsrExtendEnabled(it)
-                            },
-                        )
-                        if (asrExtend) {
-                            var factorIndex by remember {
-                                mutableStateOf(
-                                    when (config.getAsrExtendFactor()) {
-                                        in 0f..1.6f -> 0
-                                        in 1.6f..2.6f -> 1
-                                        in 2.6f..3.6f -> 2
-                                        else -> 3
-                                    }
-                                )
-                            }
-                            OverlayDropdownPreference(
-                                title = "停顿容忍度",
-                                summary = "数值越大越宽容停顿，但回答到达也越慢；默认 2.5×",
-                                items = listOf("1.5×（轻微）", "2.5×（推荐）", "3.5×（明显）", "5.0×（激进）"),
-                                selectedIndex = factorIndex,
-                                onSelectedIndexChange = { index ->
-                                    factorIndex = index
-                                    config.setAsrExtendFactor(
-                                        when (index) { 0 -> 1.5f; 1 -> 2.5f; 2 -> 3.5f; else -> 5.0f }
-                                    )
-                                },
-                            )
-                            NumberInputField(
-                                label = "单次录音上限（秒）",
-                                initialValue = config.getAsrMaxAudioSeconds(),
-                                onValueChange = { config.setAsrMaxAudioSeconds(it) },
-                            )
-                        }
                         var asrMerge by remember { mutableStateOf(config.getAsrMergeSegments()) }
                         SwitchPreference(
                             title = "合并多段识别结果",
