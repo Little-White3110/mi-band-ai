@@ -374,10 +374,15 @@ private fun StatusTabContent(
                 DshGoClient.ping()
             }
             withContext(Dispatchers.Main) {
-                dshgoStatus = DshgoStatus(
-                    online = reply?.startsWith("PONG") == true || reply?.startsWith("OK|") == true,
-                    detail = reply?.toString().orEmpty(),
-                )
+                dshgoStatus = when {
+                    // PING 或派发成功：桥在线
+                    reply?.startsWith("PONG") == true || reply?.startsWith("OK|") == true ->
+                    DshgoStatus(online = true, detail = reply!!)
+                    // 桥在线但派发失败（ERR|...）：展示错误码，与离线区分
+                    reply?.startsWith("ERR") == true ->
+                        DshgoStatus(online = true, detail = "派发失败: $reply")
+                    else -> DshgoStatus(online = false, detail = reply?.toString().orEmpty())
+                }
                 dshgoChecked = true
                 dshgoTesting = false
             }
@@ -629,17 +634,25 @@ private fun StatusTabContent(
                 Card(modifier = Modifier.padding(horizontal = 12.dp)) {
                     val st = dshgoStatus
                     val online = st?.online == true
+                    val dispatchFailed = st?.detail?.startsWith("派发失败") == true
                     InfoRow(
                         label = "io.github.ccch1mneyyy.dsh_app",
-                        value = if (dshgoChecked) (if (online) "派发桥已就绪" else "桥未运行/密钥不符") else "检测中…",
+                        value = when {
+                            !dshgoChecked -> "检测中…"
+                            online && !dispatchFailed -> "派发桥已就绪"
+                            online -> "桥在线，派发失败（详见下行）"
+                            else -> "桥未运行/密钥不符"
+                        },
                         tag = when {
                             !dshgoChecked -> "检测中"
-                            online -> "Hook 运行中"
+                            online && !dispatchFailed -> "Hook 运行中"
+                            online -> "派发异常"
                             else -> "未运行"
                         },
                         tagBg = when {
                             !dshgoChecked -> MiuixTheme.colorScheme.tertiaryContainer
-                            online -> MiuixTheme.colorScheme.primaryContainer
+                            online && !dispatchFailed -> MiuixTheme.colorScheme.primaryContainer
+                            online -> MiuixTheme.colorScheme.tertiaryContainer
                             else -> MiuixTheme.colorScheme.errorContainer
                         },
                         tagFg = MiuixTheme.colorScheme.onPrimaryContainer,

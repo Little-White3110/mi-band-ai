@@ -189,10 +189,12 @@ object BandDispatchBridge {
             val cookieHeader = ensureCookie(base, tk)
             val sessionId = ensureSession(base, cookieHeader, tk)
             rpc(base, cookieHeader, "session/prompt", JSONObject().apply {
-                put("requestId", UUID.randomUUID().toString())
-                put("sessionId", sessionId)
-                put("mode", "queue")
-                put("content", JSONArray().put(JSONObject().put("type", "text").put("text", query)))
+                put("request", JSONObject().apply {
+                    put("requestId", UUID.randomUUID().toString())
+                    put("sessionId", sessionId)
+                    put("mode", "queue")
+                    put("content", JSONArray().put(JSONObject().put("type", "text").put("text", query)))
+                })
             })
             "OK|${sessionId.take(8)}"
         }.getOrElse {
@@ -234,18 +236,19 @@ object BandDispatchBridge {
     /** 会话缓存（按 token），缺失时 session/create */
     private fun ensureSession(base: String, cookieHeader: String, tk: String): String =
         sessionCache[tk] ?: run {
-            val resp = rpc(base, cookieHeader, "session/create", JSONObject().apply {
+            // rpc() 已解包 result.value，响应体即 {sessionId: "..."}
+            val sid = rpc(base, cookieHeader, "session/create", JSONObject().apply {
                 put("request", JSONObject())
-            })
-            val sid = resp.optJSONObject("result")?.optJSONObject("value")?.optString("sessionId")
-                ?: error("session/create 无 sessionId")
+            }).optString("sessionId")
+                .takeIf { it.isNotBlank() } ?: error("session/create 无 sessionId")
             sessionCache[tk] = sid
             LogCollector.i(TAG, "已创建派发会话 $sid")
             sid
         }
 
     /**
-     * 一次 RPC：POST {base}/api/{method}，信封 {type:"client-request",rpcId,method,payload}。
+     * 一次 RPC：POST {base}/api/{method}，信封
+     * {type:"client-request",rpcId,method,payload:{args:{...}}}（args 必须是单层纯对象）。
      * 响应 {type:"server-response",result:{ok,value}}；业务失败抛异常由调用方降级。
      */
     private fun rpc(base: String, cookieHeader: String, method: String, payload: JSONObject): JSONObject {
@@ -253,7 +256,7 @@ object BandDispatchBridge {
             put("type", "client-request")
             put("rpcId", UUID.randomUUID().toString())
             put("method", method)
-            put("payload", payload)
+            put("payload", JSONObject().put("args", payload))
         }.toString()
         val url = URL("$base/api/$method")
         return (url.openConnection() as HttpURLConnection).run {
