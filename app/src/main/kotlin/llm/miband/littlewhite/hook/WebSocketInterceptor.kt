@@ -101,6 +101,9 @@ class WebSocketMessageProcessor(private val config: ConfigStore) {
     /** 识别文本缓存：dialogId -> 用户语音识别文本（最终结果） */
     private val pendingQueries = ConcurrentHashMap<String, String>()
 
+    /** 各对话最近一次最终识别结果的时间戳：dialogId -> 毫秒，用于多段合并的时间窗判定 */
+    private val pendingQueryTimes = ConcurrentHashMap<String, Long>()
+
     /** 指令命中缓存的对话：dialogId -> 命中的处理意图（供该对话 Toast 替换为确认/查询文案） */
     private val commandDialogIds = ConcurrentHashMap<String, AnswerCommand>()
 
@@ -118,6 +121,12 @@ class WebSocketMessageProcessor(private val config: ConfigStore) {
 
         /** 指令命中缓存大小上限：超出后清理最旧条目，防止残留膨胀 */
         private const val MAX_COMMAND_IDS = 50
+
+        /**
+         * 多段合并时间窗（毫秒）：同一 dialogId 内，距上一段最终结果不超过该窗才允许拼接。
+         * 超出则视为用户重新发起的一次提问，覆盖而非拼接，避免把两次无关提问揉成一句。
+         */
+        private const val MERGE_WINDOW_MS = 8_000L
         private const val TAG = "WsProcessor"
 
         // 消息命名空间/名称常量（与小米 AI 协议一致）
@@ -129,6 +138,29 @@ class WebSocketMessageProcessor(private val config: ConfigStore) {
 
         /** Agent 派发成功后的手环确认文案 */
         private const val DISPATCH_CONFIRM_TEXT = "已派发给手机 Agent，完成后会提醒你"
+
+        /**
+         * 合并同一对话的两段最终识别文本。
+         *
+         * 云端行为存在两种可能（取决于 asr.partial_result 与分段实现），故按语义分支处理：
+         * - 新值以旧值开头 ⇒ 云端回传的是【累计全文】，直接取新值（否则会重复拼接）；
+         * - 旧值以新值开头 / 旧值以新值结尾 ⇒ 乱序或重复分片，保留旧值（幂等）；
+         * - 其余 ⇒ 视为【独立分段】，按顺序拼接。
+         * 双 Hook 点（方案 A + 方案 C）命中同一条消息时结果不变，天然幂等。
+         */
+        fun mergeQuery(old: String?, fresh: String): String {
+            if (old.isNullOrBlank()) return fresh
+            val a = old.trim()
+            val b = fresh.trim()
+            if (a.isEmpty()) return b
+            return when {
+                a == b -> a
+                b.startsWith(a) -> b
+                a.startsWith(b) -> a
+                a.endsWith(b) -> a
+                else -> a + b
+            }
+        }
     }
 
     // ==================== 替换回调 ====================
@@ -241,8 +273,22 @@ class WebSocketMessageProcessor(private val config: ConfigStore) {
             return
         }
 
-        pendingQueries[dialogId] = text
-        LogCollector.i(tag, "记录识别文本 dialogId=$dialogId text=${text.take(60)}")
+        // 多段合并：一次采集内用户停顿后继续说，云端会就同一 dialogId 多次下达 is_final。
+        // 旧实现直接覆盖会丢掉前段（只回答尾句），此处按语义判断累计/重复/分段并拼接。
+        val now = System.currentTimeMillis()
+        val prev = pendingQueries[dialogId]
+        val prevAt = pendingQueryTimes[dialogId]
+        val merged = if (config.getAsrMergeSegments() && prevAt != null && now - prevAt <= MERGE_WINDOW_MS) {
+            mergeQuery(prev, text)
+        } else {
+            text
+        }
+        pendingQueries[dialogId] = merged
+        pendingQueryTimes[dialogId] = now
+        if (merged != text) {
+            LogCollector.i(tag, "合并多段识别 dialogId=$dialogId → ${merged.take(80)}")
+        }
+        LogCollector.i(tag, "记录识别文本 dialogId=$dialogId text=${merged.take(60)}")
         trimPendingQueries()
     }
 
@@ -369,8 +415,9 @@ class WebSocketMessageProcessor(private val config: ConfigStore) {
         val it = pendingQueries.entries.iterator()
         var removed = 0
         while (it.hasNext() && pendingQueries.size - removed > MAX_PENDING_QUERIES) {
-            it.next()
+            val (k, _) = it.next()
             it.remove()
+            pendingQueryTimes.remove(k)
             removed++
         }
         LogCollector.w(tag, "识别文本缓存超过上限，已裁剪 $removed 条")
