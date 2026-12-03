@@ -312,6 +312,14 @@ class MiHealthHook(
             msg.namespace == NS_SPEECH_RECOGNIZER && msg.name in LISTENING_DIRECTIVES -> {
                 if (config.getAsrDiag()) AsrDiagnostics.logMessage("in", raw)
                 processor.process(msg)
+                // 延长聆听开启时放大下行时长字段；未开启/无字段/解析失败一律放行原文
+                if (config.getAsrExtendEnabled()) {
+                    val rewritten = AsrDirectiveRewriter.rewrite(raw, config.getAsrExtendFactor())
+                    if (rewritten != null && rewritten != raw) {
+                        LogCollector.i(tag, "聆听窗口已放大 ${msg.name} dialogId=${msg.dialogId}")
+                        return chain.proceed(replaceArg(args, stringIndex, rewritten))
+                    }
+                }
                 return chain.proceed()
             }
             // —— 小爱回答（Toast / 开关开启时的 General）：阻塞等待 LLM 替换结果，
@@ -320,11 +328,7 @@ class MiHealthHook(
                 val modified = replaceToastBlocking(raw, msg)
                 if (modified != null && modified != raw) {
                     LogCollector.i(tag, "${msg.name} 回答已替换 dialogId=${msg.dialogId}")
-                    // 构造新参数数组：仅替换 stringIndex 位置的消息体，其余原样保留
-                    val newArgs = arrayOfNulls<Any?>(args.size)
-                    args.forEachIndexed { i, v -> newArgs[i] = v }
-                    newArgs[stringIndex] = modified
-                    return chain.proceed(newArgs)
+                    return chain.proceed(replaceArg(args, stringIndex, modified))
                 }
                 return chain.proceed()
             }
@@ -334,6 +338,17 @@ class MiHealthHook(
                 return chain.proceed()
             }
         }
+    }
+
+    /**
+     * 构造新参数数组：仅替换 stringIndex 位置的消息体，其余参数原样保留。
+     * getArgs() 返回不可变列表，无法原地改写，必须以新数组重新 proceed。
+     */
+    private fun replaceArg(args: List<Any?>, stringIndex: Int, newBody: String): Array<Any?> {
+        val newArgs = arrayOfNulls<Any?>(args.size)
+        args.forEachIndexed { i, v -> newArgs[i] = v }
+        newArgs[stringIndex] = newBody
+        return newArgs
     }
 
     /**
