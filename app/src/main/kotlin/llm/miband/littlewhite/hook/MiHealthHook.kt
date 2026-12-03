@@ -159,6 +159,8 @@ class MiHealthHook(
         if (installReadInstructionHook()) anyInstalled = true
         // 3) 出站观测：不参与"是否可用"判定（失败仅失去上行视野，不影响回答替换）
         installToJsonStringHook()
+        // 4) 抓手 1：改写宿主 AIVS 引擎配置（延长聆听）；同样不参与可用性判定
+        if (asrConfigAvailable) AsrTuningHook(module, config, classLoader).install()
 
         // 没有任何 Hook 点装上的话，允许下次配置变更时重试
         if (!anyInstalled) hooksInstalled = false
