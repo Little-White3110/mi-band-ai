@@ -72,6 +72,7 @@ import llm.miband.littlewhite.config.PresetManager
 import llm.miband.littlewhite.config.StatsStore
 import llm.miband.littlewhite.hook.LlmClient
 import llm.miband.littlewhite.hook.Bridge
+import llm.miband.littlewhite.hook.DshGoClient
 import androidx.compose.runtime.LaunchedEffect
 import llm.miband.littlewhite.log.LogCollector
 import llm.miband.littlewhite.ui.VisualPrefs
@@ -359,6 +360,31 @@ private fun StatusTabContent(
     }
     LaunchedEffect(Unit) { refreshXiaoai() }
 
+    // dsh-Go 派发桥状态：PING 探测；testDispatch=true 时顺带派发一条测试任务
+    var dshgoStatus by remember { mutableStateOf<DshgoStatus?>(null) }
+    var dshgoChecked by remember { mutableStateOf(false) }
+    var dshgoTesting by remember { mutableStateOf(false) }
+    fun refreshDshgo(testDispatch: Boolean = false) {
+        dshgoChecked = false
+        dshgoTesting = testDispatch
+        uiScope.launch(Dispatchers.IO) {
+            val reply = if (testDispatch) {
+                DshGoClient.ask("测试任务：请回复「派发链路正常」四个字", 8000)
+            } else {
+                DshGoClient.ping()
+            }
+            withContext(Dispatchers.Main) {
+                dshgoStatus = DshgoStatus(
+                    online = reply?.startsWith("PONG") == true || reply?.startsWith("OK|") == true,
+                    detail = reply?.toString().orEmpty(),
+                )
+                dshgoChecked = true
+                dshgoTesting = false
+            }
+        }
+    }
+    LaunchedEffect(Unit) { refreshDshgo() }
+
     // 异常容错读取框架信息（未绑定时为默认占位）
     val frameworkName = remember { runCatching { service?.frameworkName }.getOrNull() ?: "LSPosed" }
     val frameworkVersion = remember { runCatching { service?.frameworkVersion }.getOrNull() ?: "?" }
@@ -594,6 +620,53 @@ private fun StatusTabContent(
                 }
             }
 
+            // ---------- dsh-Go（手机 Agent 派发） ----------
+            item(key = "dshgoTitle") {
+                Spacer(modifier = Modifier.height(8.dp))
+                SmallTitle("dsh-Go (手机 Agent 派发)")
+            }
+            item(key = "dshgo") {
+                Card(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    val st = dshgoStatus
+                    val online = st?.online == true
+                    InfoRow(
+                        label = "io.github.ccch1mneyyy.dsh_app",
+                        value = if (dshgoChecked) (if (online) "派发桥已就绪" else "桥未运行/密钥不符") else "检测中…",
+                        tag = when {
+                            !dshgoChecked -> "检测中"
+                            online -> "Hook 运行中"
+                            else -> "未运行"
+                        },
+                        tagBg = when {
+                            !dshgoChecked -> MiuixTheme.colorScheme.tertiaryContainer
+                            online -> MiuixTheme.colorScheme.primaryContainer
+                            else -> MiuixTheme.colorScheme.errorContainer
+                        },
+                        tagFg = MiuixTheme.colorScheme.onPrimaryContainer,
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    InfoRow(
+                        label = "最近一次探测/测试",
+                        value = st?.detail?.takeIf { it.isNotBlank() }?.take(80) ?: "-",
+                        tag = if (dshgoTesting) "进行中" else "可重测",
+                        tagBg = MiuixTheme.colorScheme.tertiaryContainer,
+                        tagFg = MiuixTheme.colorScheme.onTertiaryContainer,
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ArrowPreference(
+                        title = "刷新状态",
+                        summary = "重新探测 dsh-Go 派发桥是否在线（PING）",
+                        onClick = { refreshDshgo() },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ArrowPreference(
+                        title = "测试派发（模拟手环语音）",
+                        summary = "向 dsh-Go 派发一条测试任务，验证端到端链路",
+                        onClick = { refreshDshgo(testDispatch = true) },
+                    )
+                }
+            }
+
             // ---------- 快速操作 ----------
             item(key = "quickTitle") {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -789,6 +862,12 @@ private data class XiaoaiStatus(
     val connected: Boolean,
     val agent: String,
     val fastReady: Boolean,
+)
+
+/** dsh-Go 派发桥状态：PING 探测结果 */
+private data class DshgoStatus(
+    val online: Boolean,     // PONG 收到（hook 已注入且桥在线）
+    val detail: String,      // 原始应答或失败原因
 )
 
 /** 解析桥状态行 "STATUS|started=..|connected=..|agent=..|fastReady=.."；null/非法 → 未运行 */
@@ -1015,6 +1094,16 @@ private fun ConfigTabContent(
                                 },
                             )
                         }
+                        var dshgoEnabled by remember { mutableStateOf(config.getDshgoEnabled()) }
+                        SwitchPreference(
+                            title = "派发任务给 dsh-Go Agent",
+                            summary = "手环语音把任务派发给手机端 dsh-Go（DeepSeek Harness）执行，需安装 dsh-Go；息屏可用",
+                            checked = dshgoEnabled,
+                            onCheckedChange = {
+                                dshgoEnabled = it
+                                config.setDshgoEnabled(it)
+                            },
+                        )
                         var apiTypeIndex by remember {
                             mutableStateOf(if (config.getApiType().trim().lowercase() == "anthropic") 1 else 0)
                         }
@@ -1082,10 +1171,18 @@ private fun ConfigTabContent(
                         OverlayDropdownPreference(
                             title = "默认回答模式",
                             summary = "无指令时默认由谁回答",
-                            items = listOf("LLM 接管", "小爱接管"),
-                            selectedIndex = if (defaultMode == "xiaoai") 1 else 0,
+                            items = listOf("LLM 接管", "小爱接管", "Agent 派发(dsh-Go)"),
+                            selectedIndex = when (defaultMode) {
+                                "xiaoai" -> 1
+                                "dshgo" -> 2
+                                else -> 0
+                            },
                             onSelectedIndexChange = { index ->
-                                defaultMode = if (index == 1) "xiaoai" else "llm"
+                                defaultMode = when (index) {
+                                    1 -> "xiaoai"
+                                    2 -> "dshgo"
+                                    else -> "llm"
+                                }
                                 config.setDefaultMode(defaultMode)
                             },
                         )
@@ -1101,6 +1198,13 @@ private fun ConfigTabContent(
                             initialValue = (config.getLlmModeMs() / 60_000L).toInt(),
                             onValueChange = { minutes ->
                                 config.setLlmModeMs(minutes.toLong() * 60_000L)
+                            },
+                        )
+                        NumberInputField(
+                            label = "Agent 派发模式持续时长（分钟，0=永久）",
+                            initialValue = (config.getDshgoModeMs() / 60_000L).toInt(),
+                            onValueChange = { minutes ->
+                                config.setDshgoModeMs(minutes.toLong() * 60_000L)
                             },
                         )
                         TextInputField(
@@ -1119,6 +1223,15 @@ private fun ConfigTabContent(
                             placeholder = "每行一个",
                             onValueChange = { text ->
                                 config.setCmdToXiaoai(text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList())
+                            },
+                        )
+                        TextInputField(
+                            initialValue = config.getCmdToDshgo().joinToString("\n"),
+                            label = "派发给 Agent 的指令词",
+                            singleLine = false,
+                            placeholder = "每行一个，默认含：交给dsh / 让agent做",
+                            onValueChange = { text ->
+                                config.setCmdToDshgo(text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList())
                             },
                         )
                         TextInputField(

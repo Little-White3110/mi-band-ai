@@ -6,6 +6,7 @@ import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 import llm.miband.littlewhite.config.ConfigStore
+import llm.miband.littlewhite.hook.DshGoHook
 import llm.miband.littlewhite.hook.LlmClient
 import llm.miband.littlewhite.hook.MiHealthHook
 import llm.miband.littlewhite.hook.VoiceAssistHook
@@ -40,7 +41,9 @@ class MainModule : XposedModule() {
      * - com.miui.voiceassist -> VoiceAssistHook（作为手机端小爱回答引擎，本次新增）
      */
     override fun onPackageLoaded(param: PackageLoadedParam) {
-        if (param.packageName != TARGET_MI_HEALTH && param.packageName != TARGET_VOICE_ASSIST) return
+        if (param.packageName != TARGET_MI_HEALTH &&
+            param.packageName != TARGET_VOICE_ASSIST &&
+            param.packageName != TARGET_DSH_GO) return
         log(Log.INFO, TAG, "目标包已加载: ${param.packageName}")
 
         // 确保配置/LlmClient 就绪（onModuleLoaded 若未先触发则在此补齐）
@@ -61,6 +64,7 @@ class MainModule : XposedModule() {
             when (param.packageName) {
                 TARGET_MI_HEALTH -> MiHealthHook(this, cfg, classLoader).install()
                 TARGET_VOICE_ASSIST -> VoiceAssistHook(this, cfg, classLoader).install()
+                TARGET_DSH_GO -> DshGoHook(this, cfg, classLoader).install()
             }
             log(Log.INFO, TAG, "${param.packageName} Hook 安装流程已触发")
         } catch (t: Throwable) {
@@ -114,5 +118,7 @@ class MainModule : XposedModule() {
         const val TARGET_MI_HEALTH = "com.mi.health"
         /** 超级小爱（手机端小爱回答引擎宿主） */
         const val TARGET_VOICE_ASSIST = "com.miui.voiceassist"
+        /** dsh-Go（手机端 DSH Agent 宿主，语音派发目标） */
+        const val TARGET_DSH_GO = "io.github.ccch1mneyyy.dsh_app"
     }
 }

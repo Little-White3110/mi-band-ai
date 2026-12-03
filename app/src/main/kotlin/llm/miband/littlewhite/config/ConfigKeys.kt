@@ -63,6 +63,9 @@ object ConfigKeys {
     /** 回答模式取值：小爱接管 */
     const val VALUE_MODE_XIAOAI = "xiaoai"
 
+    /** 回答模式取值：派发给 dsh-Go 手机 Agent */
+    const val VALUE_MODE_DSHGO = "dshgo"
+
     const val KEY_DEFAULT_MODE = "default_mode"
     const val KEY_XIAOAI_MODE_MS = "xiaoai_mode_ms"
     const val KEY_LLM_MODE_MS = "llm_mode_ms"
@@ -77,6 +80,19 @@ object ConfigKeys {
 
     /** 手端小爱回答引擎："miclaw"(osbot大模型) / "fast"(手机端传统云端) */
     const val KEY_XIAOAI_ENGINE = "xiaoai_engine"
+
+    // ---------- dsh-Go Agent 派发 ----------
+    /** dsh-Go 派发总开关（默认关闭） */
+    const val KEY_DSHGO_ENABLED = "dshgo_enabled"
+
+    /** dsh-Go 桥配对密钥（与 dsh-Go 侧 hook 内置常量一致，防本机其它进程误派发） */
+    const val KEY_DSHGO_SECRET = "dshgo_secret"
+
+    /** 切到 Agent 派发后的持续时长（毫秒），0 = 永久 */
+    const val KEY_DSHGO_MODE_MS = "dshgo_mode_ms"
+
+    /** 派发指令词库（换行分隔）：命中后把手环提问派发给 dsh-Go 手机 Agent */
+    const val KEY_CMD_TO_DSHGO = "cmd_to_dshgo"
 
     // ---------- 默认值 ----------
     const val DEFAULT_ENABLED = true
@@ -210,6 +226,24 @@ object ConfigKeys {
 
     /** 手端小爱默认引擎：miclaw（osbot 大模型） */
     const val DEFAULT_XIAOAI_ENGINE = "miclaw"
+
+    /** dsh-Go 派发总开关默认关闭（保持现有行为，用户显式开启） */
+    const val DEFAULT_DSHGO_ENABLED = false
+
+    /** dsh-Go 桥配对密钥默认值：模块 App 侧与 dsh-Go 侧 hook 内置同一常量 */
+    const val DEFAULT_DSHGO_SECRET = "R1ng0nLLM-DSHGO-2026*Secret"
+
+    /** 切到 Agent 派发后的持续时长（毫秒）：10 分钟 */
+    const val DEFAULT_DSHGO_MODE_MS = 600_000L
+
+    /** 派发给 dsh-Go 的指令词库（换行分隔） */
+    const val DEFAULT_CMD_TO_DSHGO =
+        "交给dsh\n" +
+        "让agent做\n" +
+        "派给手机助手\n" +
+        "让手机agent做\n" +
+        "交给手机助手\n" +
+        "让dsh做"
 
     // ---------- 视觉效果默认值（与 KernelSU 持久化默认一致） ----------
     const val DEFAULT_ENABLE_BLUR = false

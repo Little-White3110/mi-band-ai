@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import llm.miband.littlewhite.config.ConfigStore
+import llm.miband.littlewhite.hook.DshGoClient
 import llm.miband.littlewhite.log.LogCollector
 import llm.miband.littlewhite.ui.AppTheme
 import llm.miband.littlewhite.ui.LocalEnableBlur
@@ -233,7 +234,10 @@ private object BindingHolder {
         registered = true
         XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
             override fun onServiceBind(service: XposedService) {
-                binding = LsposedBinding(service, ConfigStore.fromService(service))
+                val config = ConfigStore.fromService(service)
+                binding = LsposedBinding(service, config)
+                // 设置页进程的 dsh-Go 探测/测试需要密钥配置
+                DshGoClient.init(config)
                 LogCollector.i("Settings", "XposedService 已绑定，配置可写")
             }
 

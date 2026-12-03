@@ -188,6 +188,25 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         prefs.getString(ConfigKeys.KEY_XIAOAI_ENGINE, ConfigKeys.DEFAULT_XIAOAI_ENGINE)
             ?: ConfigKeys.DEFAULT_XIAOAI_ENGINE
 
+    /** dsh-Go Agent 派发总开关 */
+    fun getDshgoEnabled(): Boolean =
+        prefs.getBoolean(ConfigKeys.KEY_DSHGO_ENABLED, ConfigKeys.DEFAULT_DSHGO_ENABLED)
+
+    /** dsh-Go 桥配对密钥 */
+    fun getDshgoSecret(): String =
+        prefs.getString(ConfigKeys.KEY_DSHGO_SECRET, ConfigKeys.DEFAULT_DSHGO_SECRET)
+            ?: ConfigKeys.DEFAULT_DSHGO_SECRET
+
+    /** 切到 Agent 派发后的持续时长（毫秒），0 = 永久 */
+    fun getDshgoModeMs(): Long =
+        prefs.getLong(ConfigKeys.KEY_DSHGO_MODE_MS, ConfigKeys.DEFAULT_DSHGO_MODE_MS)
+
+    /** 派发给 dsh-Go 的指令词库：规则同 [getCmdToLlm] */
+    fun getCmdToDshgo(): List<String> {
+        val raw = prefs.getString(ConfigKeys.KEY_CMD_TO_DSHGO, "") ?: ""
+        return splitCommandWords(raw).ifEmpty { splitCommandWords(ConfigKeys.DEFAULT_CMD_TO_DSHGO) }
+    }
+
     /** 多行指令词串拆分为非空列表（trim + 去空） */
     private fun splitCommandWords(raw: String): List<String> =
         raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
@@ -411,6 +430,26 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
     /** 设置手端小爱回答引擎："miclaw" / "fast" */
     fun setXiaoaiEngine(v: String) {
         prefs.edit().putString(ConfigKeys.KEY_XIAOAI_ENGINE, v).apply()
+    }
+
+    /** 设置 dsh-Go Agent 派发总开关 */
+    fun setDshgoEnabled(v: Boolean) {
+        prefs.edit().putBoolean(ConfigKeys.KEY_DSHGO_ENABLED, v).apply()
+    }
+
+    /** 设置 dsh-Go 桥配对密钥 */
+    fun setDshgoSecret(v: String) {
+        prefs.edit().putString(ConfigKeys.KEY_DSHGO_SECRET, v).apply()
+    }
+
+    /** 设置切到 Agent 派发的持续时长（毫秒），0 = 永久 */
+    fun setDshgoModeMs(v: Long) {
+        prefs.edit().putLong(ConfigKeys.KEY_DSHGO_MODE_MS, v).apply()
+    }
+
+    /** 派发指令词库（多行文本存储，自动过滤空行） */
+    fun setCmdToDshgo(words: List<String>) {
+        prefs.edit().putString(ConfigKeys.KEY_CMD_TO_DSHGO, words.joinToString("\n")).apply()
     }
 
     // ==================== 变更监听 ====================

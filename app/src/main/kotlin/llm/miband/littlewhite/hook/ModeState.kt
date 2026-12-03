@@ -80,6 +80,7 @@ object ModeState {
         val durationMs = when (mode) {
             AnswerMode.LLM -> cfg.getLlmModeMs()
             AnswerMode.XIAOAI -> cfg.getXiaoaiModeMs()
+            AnswerMode.DSH_GO -> cfg.getDshgoModeMs()
         }
         deadlineMs = if (durationMs <= 0) Long.MAX_VALUE else now + durationMs
         LogCollector.i(TAG, "已切换到${mode.label()}模式，时长=${if (durationMs <= 0) "永久" else "${durationMs}ms"}")
@@ -91,6 +92,7 @@ object ModeState {
         val durationMs = when (mode) {
             AnswerMode.LLM -> cfg?.getLlmModeMs()
             AnswerMode.XIAOAI -> cfg?.getXiaoaiModeMs()
+            AnswerMode.DSH_GO -> cfg?.getDshgoModeMs()
         } ?: 0L
         // 永久：显式 0，或已设置为 Long.MAX_VALUE（到期不自动回默认）
         val permanent = durationMs <= 0 ||
@@ -104,6 +106,7 @@ object ModeState {
         return when (mode) {
             AnswerMode.LLM -> "已切换到 AI 模式$suffix"
             AnswerMode.XIAOAI -> "已切换到小爱模式$suffix"
+            AnswerMode.DSH_GO -> "已切换到 Agent 派发模式$suffix"
         }
     }
 
@@ -111,12 +114,14 @@ object ModeState {
     fun buildModeStatus(): String = when (resolveMode()) {
         AnswerMode.LLM -> "当前是 AI(LLM) 在回答"
         AnswerMode.XIAOAI -> "当前是小爱在回答"
+        AnswerMode.DSH_GO -> "当前派发任务给手机 Agent"
     }
 
     /** 把配置字符串解析为默认模式枚举；非法值回退 LLM */
     private fun ConfigStore.toDefaultAnswerMode(): AnswerMode =
         when (getDefaultMode().trim().lowercase()) {
             ConfigKeys.VALUE_MODE_XIAOAI -> AnswerMode.XIAOAI
+            ConfigKeys.VALUE_MODE_DSHGO -> AnswerMode.DSH_GO
             else -> AnswerMode.LLM
         }
 
@@ -124,10 +129,11 @@ object ModeState {
         when (this) {
             AnswerMode.LLM -> "LLM"
             AnswerMode.XIAOAI -> "小爱"
+            AnswerMode.DSH_GO -> "Agent派发"
         }
 }
 
 /** 回答模式枚举 */
 enum class AnswerMode {
-    LLM, XIAOAI
+    LLM, XIAOAI, DSH_GO
 }

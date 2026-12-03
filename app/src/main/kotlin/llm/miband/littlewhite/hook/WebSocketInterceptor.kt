@@ -68,6 +68,8 @@ enum class AnswerCommand(val mode: AnswerMode?) {
     SWITCH_LLM(AnswerMode.LLM),
     /** 切到小爱 */
     SWITCH_XIAOAI(AnswerMode.XIAOAI),
+    /** 切到 Agent 派发（dsh-Go） */
+    SWITCH_DSHGO(AnswerMode.DSH_GO),
     /** 仅查询当前回答模式（不切换） */
     QUERY_MODE(null);
 }
@@ -87,6 +89,11 @@ enum class AnswerCommand(val mode: AnswerMode?) {
 class WebSocketMessageProcessor(private val config: ConfigStore) {
 
     private val tag = "WsProcessor"
+
+    init {
+        // 注入 dsh-Go 派发客户端的密钥配置（进程内幂等）
+        DshGoClient.init(config)
+    }
 
     /** 全局 Json 实例：解析失败不抛出，兼容未知字段 */
     private val json = Json { ignoreUnknownKeys = true }
@@ -119,6 +126,9 @@ class WebSocketMessageProcessor(private val config: ConfigStore) {
         private const val NS_TEMPLATE = "Template"
         private const val NAME_TOAST = "Toast"
         private const val NAME_GENERAL = "General"
+
+        /** Agent 派发成功后的手环确认文案 */
+        private const val DISPATCH_CONFIRM_TEXT = "已派发给手机 Agent，完成后会提醒你"
     }
 
     // ==================== 替换回调 ====================
@@ -245,6 +255,9 @@ class WebSocketMessageProcessor(private val config: ConfigStore) {
         if (config.getCmdToXiaoai().any { lower.contains(it.lowercase()) }) {
             return AnswerCommand.SWITCH_XIAOAI
         }
+        if (config.getCmdToDshgo().any { lower.contains(it.lowercase()) }) {
+            return AnswerCommand.SWITCH_DSHGO
+        }
         if (config.getCmdToLlm().any { lower.contains(it.lowercase()) }) {
             return AnswerCommand.SWITCH_LLM
         }
@@ -303,20 +316,35 @@ class WebSocketMessageProcessor(private val config: ConfigStore) {
         // 后台单线程执行 LLM 请求（LlmClient.ask 为同步网络调用，勿在主线程执行）
         llmExecutor.execute {
             try {
-                LogCollector.i(tag, "调用 LLM 替换回答 dialogId=$dialogId query=${queryText.take(60)}")
-                // 回答来源：手端小爱(miclaw/fast) 或 自配 LLM(DeepSeek)
-                val answer = if (config.getUsePhoneXiaoai()) {
-                    val timeout = config.getTimeoutMs().toInt().coerceIn(3_000, 20_000)
-                    val engine = config.getXiaoaiEngine()
-                    var a = XiaoaiAgentClient.ask(queryText, engine, timeout)
-                    // miclaw 失败自动回退 fast（fast 仍失败则 a=null，放行原始 Toast）
-                    if (a == null && engine != "fast") {
-                        LogCollector.i(tag, "miclaw 无回答，回退 fast dialogId=$dialogId")
-                        a = XiaoaiAgentClient.ask(queryText, "fast", timeout)
+                LogCollector.i(tag, "调用回答来源 dialogId=$dialogId query=${queryText.take(60)}")
+                // 回答来源：Agent 派发(dsh-Go) / 手端小爱(miclaw/fast) / 自配 LLM(DeepSeek)
+                val answer = when {
+                    // Agent 派发模式：派给 dsh-Go 手机 Agent（ack 模式，秒级确认）
+                    ModeState.resolveMode() == AnswerMode.DSH_GO && config.getDshgoEnabled() -> {
+                        val reply = DshGoClient.ask(queryText, 5000)
+                        if (reply != null && reply.startsWith("OK|")) {
+                            LogCollector.i(tag, "已派发给 dsh-Go Agent (${reply.substring(3).take(8)})")
+                            DISPATCH_CONFIRM_TEXT
+                        } else if (config.getApiKey().isNotBlank()) {
+                            LogCollector.w(tag, "Agent 派发失败，回退 LLM: ${reply ?: "链路不通"}")
+                            LlmClient.ask(dialogId, queryText)
+                        } else {
+                            LogCollector.w(tag, "Agent 派发失败且无 API Key，保留原始 Toast: ${reply ?: "链路不通"}")
+                            null
+                        }
                     }
-                    a
-                } else {
-                    LlmClient.ask(dialogId, queryText)
+                    config.getUsePhoneXiaoai() -> {
+                        val timeout = config.getTimeoutMs().toInt().coerceIn(3_000, 20_000)
+                        val engine = config.getXiaoaiEngine()
+                        var a = XiaoaiAgentClient.ask(queryText, engine, timeout)
+                        // miclaw 失败自动回退 fast（fast 仍失败则 a=null，放行原始 Toast）
+                        if (a == null && engine != "fast") {
+                            LogCollector.i(tag, "miclaw 无回答，回退 fast dialogId=$dialogId")
+                            a = XiaoaiAgentClient.ask(queryText, "fast", timeout)
+                        }
+                        a
+                    }
+                    else -> LlmClient.ask(dialogId, queryText)
                 }
                 if (!answer.isNullOrBlank()) {
                     for (cb in replacementCallbacks) {
