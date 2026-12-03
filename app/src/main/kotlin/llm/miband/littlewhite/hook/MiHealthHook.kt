@@ -157,6 +157,8 @@ class MiHealthHook(
         findTargetMethod()?.let { if (installOne(it)) anyInstalled = true }
         // 2) 方案 C：非混淆稳定的 APIUtils.readInstruction 单点兜底
         if (installReadInstructionHook()) anyInstalled = true
+        // 3) 出站观测：不参与"是否可用"判定（失败仅失去上行视野，不影响回答替换）
+        installToJsonStringHook()
 
         // 没有任何 Hook 点装上的话，允许下次配置变更时重试
         if (!anyInstalled) hooksInstalled = false
@@ -247,6 +249,39 @@ class MiHealthHook(
         true
     } catch (t: Throwable) {
         LogCollector.e(tag, "方案C (APIUtils.readInstruction) 不可用，跳过（依赖主文本层 Hook）", t)
+        false
+    }
+
+    /**
+     * 出站观测点：Hook `com.xiaomi.ai.api.common.APIUtils#toJsonString(Object)`。
+     *
+     * 它是 readInstruction 的对称序列化入口——宿主把 Event/Instruction 序列化成待发字符串，
+     * 因此其【返回值】即上行 JSON 明文。本模块此前完全看不到上行内容，
+     * 无法判断录音时长/ASR 调参是否随 Recognize 事件下发，故先只读观测。
+     *
+     * 本 Task 只记录不改写；Task 7 才在此处接入放大逻辑。
+     *
+     * @return 是否成功安装（类/签名缺失时返回 false，不影响其他 Hook）
+     */
+    private fun installToJsonStringHook(): Boolean = try {
+        val cls = classLoader.loadClass("com.xiaomi.ai.api.common.APIUtils")
+        val method = cls.getDeclaredMethod("toJsonString", Any::class.java)
+        method.isAccessible = true
+        module.hook(method)
+            .setPriority(XposedInterface.PRIORITY_DEFAULT)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .intercept(XposedInterface.Hooker { chain ->
+                val out = chain.proceed()
+                // 仅诊断模式关心上行内容；非字符串返回值（异常路径）直接透传
+                if (config.getAsrDiag() && out is String) {
+                    AsrDiagnostics.logMessage("out", out)
+                }
+                out
+            })
+        LogCollector.i(tag, "出站观测 Hook 安装成功: APIUtils#toJsonString(Object)")
+        true
+    } catch (t: Throwable) {
+        LogCollector.w(tag, "出站观测不可用（toJsonString 签名差异）: ${t.message}")
         false
     }
 
