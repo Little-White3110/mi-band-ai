@@ -275,8 +275,17 @@ class MiHealthHook(
             .intercept(XposedInterface.Hooker { chain ->
                 val out = chain.proceed()
                 // 仅诊断模式关心上行内容；非字符串返回值（异常路径）直接透传
-                if (config.getAsrDiag() && out is String) {
-                    AsrDiagnostics.logMessage("out", out)
+                if (out !is String) return@Hooker out
+                if (config.getAsrDiag()) AsrDiagnostics.logMessage("out", out)
+                // 延长聆听开启时放大上行 ASR 调参；失败/无字段一律返回原文
+                if (config.getAsrExtendEnabled()) {
+                    val rewritten = AsrUpstreamRewriter.rewrite(
+                        out, config.getAsrExtendFactor(), config.getAsrMaxAudioSeconds()
+                    )
+                    if (rewritten != null) {
+                        if (config.getAsrDiag()) LogCollector.i(tag, "ASR-DIAG tune-out 上行 ASR 调参已放大")
+                        return@Hooker rewritten
+                    }
                 }
                 out
             })
