@@ -70,6 +70,8 @@ enum class AnswerCommand(val mode: AnswerMode?) {
     SWITCH_XIAOAI(AnswerMode.XIAOAI),
     /** 切到 Agent 派发（dsh-Go） */
     SWITCH_DSHGO(AnswerMode.DSH_GO),
+    /** 切到伙伴（鲸娘）对话 */
+    SWITCH_COMPANION(AnswerMode.COMPANION),
     /** 仅查询当前回答模式（不切换） */
     QUERY_MODE(null);
 }
@@ -301,6 +303,9 @@ class WebSocketMessageProcessor(private val config: ConfigStore) {
         if (config.getCmdToXiaoai().any { lower.contains(it.lowercase()) }) {
             return AnswerCommand.SWITCH_XIAOAI
         }
+        if (config.getCmdToCompanion().any { lower.contains(it.lowercase()) }) {
+            return AnswerCommand.SWITCH_COMPANION
+        }
         if (config.getCmdToDshgo().any { lower.contains(it.lowercase()) }) {
             return AnswerCommand.SWITCH_DSHGO
         }
@@ -363,8 +368,33 @@ class WebSocketMessageProcessor(private val config: ConfigStore) {
         llmExecutor.execute {
             try {
                 LogCollector.i(tag, "调用回答来源 dialogId=$dialogId query=${queryText.take(60)}")
-                // 回答来源：Agent 派发(dsh-Go) / 手端小爱(miclaw/fast) / 自配 LLM(DeepSeek)
+                // 回答来源：伙伴(鲸娘) / Agent 派发(dsh-Go) / 手端小爱(miclaw/fast) / 自配 LLM(DeepSeek)
                 val answer = when {
+                    // 伙伴模式：与鲸娘对话（ack 模式，回复回传手环）
+                    ModeState.resolveMode() == AnswerMode.COMPANION && config.getCompanionEnabled() -> {
+                        val reply = DshGoClient.askCompanion(queryText, 20000)
+                        when {
+                            // 鲸娘回复：OK|<清洗后文本>；部分：WAIT|<部分>
+                            reply != null && (reply.startsWith("OK|") || reply.startsWith("WAIT|")) -> {
+                                val text = reply.removePrefix("OK|").removePrefix("WAIT|")
+                                if (reply.startsWith("WAIT|")) "$text…" else text
+                            }
+                            // 未找到伙伴会话：提示先在 dsh-Go 伙伴小屋开一个对话
+                            reply == "ERR|NO_COMPANION_SESSION" -> {
+                                LogCollector.w(tag, "未找到伙伴会话，请在 dsh-Go 伙伴小屋先开一个对话")
+                                "先在 dsh-Go 伙伴小屋开一个对话，再对我说"
+                            }
+                            // 其它失败（引擎未运行等）：有 Key 回退 LLM，否则放行原始
+                            config.getApiKey().isNotBlank() -> {
+                                LogCollector.w(tag, "伙伴对话失败，回退 LLM: ${reply ?: "链路不通"}")
+                                LlmClient.ask(dialogId, queryText)
+                            }
+                            else -> {
+                                LogCollector.w(tag, "伙伴对话失败且无 API Key，保留原始 Toast: ${reply ?: "链路不通"}")
+                                null
+                            }
+                        }
+                    }
                     // Agent 派发模式：派给 dsh-Go 手机 Agent（ack 模式，秒级确认）
                     ModeState.resolveMode() == AnswerMode.DSH_GO && config.getDshgoEnabled() -> {
                         val reply = DshGoClient.ask(queryText, 5000)

@@ -66,6 +66,9 @@ object ConfigKeys {
     /** 回答模式取值：派发给 dsh-Go 手机 Agent */
     const val VALUE_MODE_DSHGO = "dshgo"
 
+    /** 回答模式取值：与 dsh-Go 伙伴（鲸娘）对话 */
+    const val VALUE_MODE_COMPANION = "companion"
+
     const val KEY_DEFAULT_MODE = "default_mode"
     const val KEY_XIAOAI_MODE_MS = "xiaoai_mode_ms"
     const val KEY_LLM_MODE_MS = "llm_mode_ms"
@@ -101,6 +104,22 @@ object ConfigKeys {
 
     /** 派发指令词库（换行分隔）：命中后把手环提问派发给 dsh-Go 手机 Agent */
     const val KEY_CMD_TO_DSHGO = "cmd_to_dshgo"
+
+    // ---------- dsh-Go 伙伴小屋（鲸娘语音接入） ----------
+    /** 伙伴模式总开关（默认关闭） */
+    const val KEY_COMPANION_ENABLED = "companion_enabled"
+
+    /** 切到伙伴模式后的持续时长（毫秒），0 = 永久 */
+    const val KEY_COMPANION_MODE_MS = "companion_mode_ms"
+
+    /** 对话后向主机记录 visit 事件（心情/亲近度联动，best-effort） */
+    const val KEY_COMPANION_VISIT_EVENT = "companion_visit_event"
+
+    /** 手环显示的鲸娘回复最大字数 */
+    const val KEY_COMPANION_MAX_CHARS = "companion_max_chars"
+
+    /** 接入伙伴的指令词库（换行分隔） */
+    const val KEY_CMD_TO_COMPANION = "cmd_to_companion"
 
     // ---------- 默认值 ----------
     const val DEFAULT_ENABLED = true
@@ -259,6 +278,25 @@ object ConfigKeys {
         "让手机agent做\n" +
         "交给手机助手\n" +
         "让dsh做"
+
+    /** 伙伴模式总开关默认关闭 */
+    const val DEFAULT_COMPANION_ENABLED = false
+
+    /** 切到伙伴模式后的持续时长（毫秒）：10 分钟 */
+    const val DEFAULT_COMPANION_MODE_MS = 600_000L
+
+    /** 对话后记录 visit 事件默认开启 */
+    const val DEFAULT_COMPANION_VISIT_EVENT = true
+
+    /** 鲸娘回复最大显示字数 */
+    const val DEFAULT_COMPANION_MAX_CHARS = 100
+
+    /** 接入伙伴的指令词库（换行分隔） */
+    const val DEFAULT_CMD_TO_COMPANION =
+        "找鲸娘\n" +
+        "和鲸娘聊\n" +
+        "问伙伴\n" +
+        "和鲸娘说话"
 
     // ---------- 视觉效果默认值（与 KernelSU 持久化默认一致） ----------
     const val DEFAULT_ENABLE_BLUR = false

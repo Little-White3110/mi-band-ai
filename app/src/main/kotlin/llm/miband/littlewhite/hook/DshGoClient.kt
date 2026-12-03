@@ -93,7 +93,7 @@ object DshGoClient {
             writeFrame(output, BandDispatchBridge.MAGIC)
             writeFrame(output, secret)
             writeFrame(output, command)
-            if (command == "ASK") writeFrame(output, query)
+            if (command == "ASK" || command == "ASKC") writeFrame(output, query)
             readFrame(input)
         } catch (t: Throwable) {
             LogCollector.w(TAG, "握手/读应答失败: ${t.message}")
@@ -109,6 +109,52 @@ object DshGoClient {
                 socket.connect(InetSocketAddress("127.0.0.1", BandDispatchBridge.PORT), 2000)
                 socket.soTimeout = 2000
                 askOn(socket, cfg.getDshgoSecret(), "PING", "", 2000)
+            }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * 与鲸娘对话一轮（伙伴小屋）：返回 "OK|<清洗后回复>" / "WAIT|<部分>" / "ERR|<码>" / null（离线）。
+     * ERR|LIGHT_KEY 表示轻量模式但 Key 不可读，调用方应走模块侧兜底。
+     */
+    fun askCompanion(query: String, timeoutMs: Int): String? {
+        val cfg = config ?: return null
+        return try {
+            Socket().use { socket ->
+                // 完整路径最坏 ~25s（建会话+派发+轮询+visit），放宽客户端超时
+                val t = timeoutMs.coerceAtLeast(2000)
+                var lastErr: Throwable? = null
+                repeat(CONNECT_RETRIES + 1) { attempt ->
+                    try {
+                        socket.connect(InetSocketAddress("127.0.0.1", BandDispatchBridge.PORT), t)
+                        return@use askOn(socket, cfg.getDshgoSecret(), "ASKC", query, t)
+                    } catch (e: Throwable) {
+                        lastErr = e
+                        if (attempt < CONNECT_RETRIES) {
+                            LogCollector.i(TAG, "连接 dsh-Go 被拒(${e.message})，${RETRY_INTERVAL_MS}ms 后重试 ${attempt + 1}/$CONNECT_RETRIES")
+                            Thread.sleep(RETRY_INTERVAL_MS)
+                        }
+                    }
+                }
+                LogCollector.w(TAG, "连接 dsh-Go 失败: ${lastErr?.message}")
+                null
+            }
+        } catch (t: Throwable) {
+            LogCollector.e(TAG, "伙伴对话异常", t)
+            null
+        }
+    }
+
+    /** 鲸娘状态快照：返回 "SNAP|valence=..|energy=..|closeness=..|activity=..|thought=.." / "ERR|..." / null */
+    fun companionSnapshot(): String? {
+        val cfg = config ?: return null
+        return try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", BandDispatchBridge.PORT), 2000)
+                socket.soTimeout = 3000
+                askOn(socket, cfg.getDshgoSecret(), "CSNAP", "", 3000)
             }
         } catch (t: Throwable) {
             null

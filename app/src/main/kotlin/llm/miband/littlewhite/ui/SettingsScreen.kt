@@ -364,25 +364,29 @@ private fun StatusTabContent(
     var dshgoStatus by remember { mutableStateOf<DshgoStatus?>(null) }
     var dshgoChecked by remember { mutableStateOf(false) }
     var dshgoTesting by remember { mutableStateOf(false) }
-    fun refreshDshgo(testDispatch: Boolean = false) {
+    // 鲸娘状态快照（CSNAP：心情/精力/亲近度/在做什么）
+    var companionSnap by remember { mutableStateOf<String?>(null) }
+    fun refreshDshgo(testDispatch: Boolean = false, testCompanion: Boolean = false) {
         dshgoChecked = false
-        dshgoTesting = testDispatch
+        dshgoTesting = testDispatch || testCompanion
         uiScope.launch(Dispatchers.IO) {
-            val reply = if (testDispatch) {
-                DshGoClient.ask("测试任务：请回复「派发链路正常」四个字", 8000)
-            } else {
-                DshGoClient.ping()
+            val reply = when {
+                testCompanion -> DshGoClient.askCompanion("测试对话：请回复「伙伴链路正常」六个字", 25000)
+                testDispatch -> DshGoClient.ask("测试任务：请回复「派发链路正常」四个字", 8000)
+                else -> DshGoClient.ping()
             }
+            val snap = if (testCompanion) DshGoClient.companionSnapshot() else null
             withContext(Dispatchers.Main) {
                 dshgoStatus = when {
                     // PING 或派发成功：桥在线
                     reply?.startsWith("PONG") == true || reply?.startsWith("OK|") == true ->
                     DshgoStatus(online = true, detail = reply!!)
-                    // 桥在线但派发失败（ERR|...）：展示错误码，与离线区分
+                    // 桥在线但异常（ERR|...）：展示错误码，与离线区分
                     reply?.startsWith("ERR") == true ->
-                        DshgoStatus(online = true, detail = "派发失败: $reply")
+                        DshgoStatus(online = true, detail = "异常: $reply")
                     else -> DshgoStatus(online = false, detail = reply?.toString().orEmpty())
                 }
+                if (testCompanion) companionSnap = snap
                 dshgoChecked = true
                 dshgoTesting = false
             }
@@ -634,24 +638,24 @@ private fun StatusTabContent(
                 Card(modifier = Modifier.padding(horizontal = 12.dp)) {
                     val st = dshgoStatus
                     val online = st?.online == true
-                    val dispatchFailed = st?.detail?.startsWith("派发失败") == true
+                    val abnormal = st?.detail?.startsWith("异常") == true
                     InfoRow(
                         label = "io.github.ccch1mneyyy.dsh_app",
                         value = when {
                             !dshgoChecked -> "检测中…"
-                            online && !dispatchFailed -> "派发桥已就绪"
-                            online -> "桥在线，派发失败（详见下行）"
+                            online && !abnormal -> "派发桥已就绪"
+                            online -> "桥在线，链路异常（详见下行）"
                             else -> "桥未运行/密钥不符"
                         },
                         tag = when {
                             !dshgoChecked -> "检测中"
-                            online && !dispatchFailed -> "Hook 运行中"
-                            online -> "派发异常"
+                            online && !abnormal -> "Hook 运行中"
+                            online -> "链路异常"
                             else -> "未运行"
                         },
                         tagBg = when {
                             !dshgoChecked -> MiuixTheme.colorScheme.tertiaryContainer
-                            online && !dispatchFailed -> MiuixTheme.colorScheme.primaryContainer
+                            online && !abnormal -> MiuixTheme.colorScheme.primaryContainer
                             online -> MiuixTheme.colorScheme.tertiaryContainer
                             else -> MiuixTheme.colorScheme.errorContainer
                         },
@@ -676,6 +680,20 @@ private fun StatusTabContent(
                         title = "测试派发（模拟手环语音）",
                         summary = "向 dsh-Go 派发一条测试任务，验证端到端链路",
                         onClick = { refreshDshgo(testDispatch = true) },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ArrowPreference(
+                        title = "测试与鲸娘对话（模拟手环语音）",
+                        summary = "向伙伴小屋发一条测试对话，验证对话链路与她的状态",
+                        onClick = { refreshDshgo(testCompanion = true) },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    InfoRow(
+                        label = "她的状态",
+                        value = parseCompanionSnap(companionSnap),
+                        tag = if (companionSnap != null) "已获取" else "未探测",
+                        tagBg = MiuixTheme.colorScheme.tertiaryContainer,
+                        tagFg = MiuixTheme.colorScheme.onTertiaryContainer,
                     )
                 }
             }
@@ -882,6 +900,26 @@ private data class DshgoStatus(
     val online: Boolean,     // PONG 收到（hook 已注入且桥在线）
     val detail: String,      // 原始应答或失败原因
 )
+
+/** 解析鲸娘状态快照 "SNAP|valence=..|energy=..|closeness=..|activity=..|thought=.." 为一行展示 */
+private fun parseCompanionSnap(raw: String?): String {
+    if (raw.isNullOrBlank()) return "-"
+    if (!raw.startsWith("SNAP|")) return raw.take(60)
+    return raw.removePrefix("SNAP|").split("|").mapNotNull { part ->
+        val eq = part.indexOf('=')
+        if (eq <= 0) return@mapNotNull null
+        val k = part.substring(0, eq)
+        val v = part.substring(eq + 1)
+        when (k) {
+            "valence" -> "心情 $v"
+            "energy" -> "精力 $v"
+            "closeness" -> "亲近 $v"
+            "activity" -> if (v.isNotBlank()) "在$v" else null
+            "thought" -> if (v.isNotBlank()) "想着：$v" else null
+            else -> null
+        }
+    }.joinToString(" · ")
+}
 
 /** 解析桥状态行 "STATUS|started=..|connected=..|agent=..|fastReady=.."；null/非法 → 未运行 */
 private fun parseXiaoaiStatus(raw: String?): XiaoaiStatus {
@@ -1117,6 +1155,16 @@ private fun ConfigTabContent(
                                 config.setDshgoEnabled(it)
                             },
                         )
+                        var companionEnabled by remember { mutableStateOf(config.getCompanionEnabled()) }
+                        SwitchPreference(
+                            title = "手环接入伙伴小屋(鲸娘)",
+                            summary = "手环语音与 dsh-Go 伙伴对话，对话细节在 dsh-Go 侧设置，本模块通用适配",
+                            checked = companionEnabled,
+                            onCheckedChange = {
+                                companionEnabled = it
+                                config.setCompanionEnabled(it)
+                            },
+                        )
                         var apiTypeIndex by remember {
                             mutableStateOf(if (config.getApiType().trim().lowercase() == "anthropic") 1 else 0)
                         }
@@ -1184,16 +1232,18 @@ private fun ConfigTabContent(
                         OverlayDropdownPreference(
                             title = "默认回答模式",
                             summary = "无指令时默认由谁回答",
-                            items = listOf("LLM 接管", "小爱接管", "Agent 派发(dsh-Go)"),
+                            items = listOf("LLM 接管", "小爱接管", "伙伴模式", "Agent 派发(dsh-Go)"),
                             selectedIndex = when (defaultMode) {
                                 "xiaoai" -> 1
-                                "dshgo" -> 2
+                                "companion" -> 2
+                                "dshgo" -> 3
                                 else -> 0
                             },
                             onSelectedIndexChange = { index ->
                                 defaultMode = when (index) {
                                     1 -> "xiaoai"
-                                    2 -> "dshgo"
+                                    2 -> "companion"
+                                    3 -> "dshgo"
                                     else -> "llm"
                                 }
                                 config.setDefaultMode(defaultMode)
@@ -1218,6 +1268,13 @@ private fun ConfigTabContent(
                             initialValue = (config.getDshgoModeMs() / 60_000L).toInt(),
                             onValueChange = { minutes ->
                                 config.setDshgoModeMs(minutes.toLong() * 60_000L)
+                            },
+                        )
+                        NumberInputField(
+                            label = "伙伴模式持续时长（分钟，0=永久）",
+                            initialValue = (config.getCompanionModeMs() / 60_000L).toInt(),
+                            onValueChange = { minutes ->
+                                config.setCompanionModeMs(minutes.toLong() * 60_000L)
                             },
                         )
                         TextInputField(
@@ -1245,6 +1302,15 @@ private fun ConfigTabContent(
                             placeholder = "每行一个，默认含：交给dsh / 让agent做",
                             onValueChange = { text ->
                                 config.setCmdToDshgo(text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList())
+                            },
+                        )
+                        TextInputField(
+                            initialValue = config.getCmdToCompanion().joinToString("\n"),
+                            label = "接入伙伴的指令词",
+                            singleLine = false,
+                            placeholder = "每行一个，默认含：找鲸娘 / 和鲸娘聊",
+                            onValueChange = { text ->
+                                config.setCmdToCompanion(text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList())
                             },
                         )
                         TextInputField(

@@ -217,6 +217,28 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         return splitCommandWords(raw).ifEmpty { splitCommandWords(ConfigKeys.DEFAULT_CMD_TO_DSHGO) }
     }
 
+    /** 伙伴模式总开关 */
+    fun getCompanionEnabled(): Boolean =
+        prefs.getBoolean(ConfigKeys.KEY_COMPANION_ENABLED, ConfigKeys.DEFAULT_COMPANION_ENABLED)
+
+    /** 切到伙伴模式后的持续时长（毫秒），0 = 永久 */
+    fun getCompanionModeMs(): Long =
+        prefs.getLong(ConfigKeys.KEY_COMPANION_MODE_MS, ConfigKeys.DEFAULT_COMPANION_MODE_MS)
+
+    /** 对话后是否记录 visit 事件 */
+    fun getCompanionVisitEvent(): Boolean =
+        prefs.getBoolean(ConfigKeys.KEY_COMPANION_VISIT_EVENT, ConfigKeys.DEFAULT_COMPANION_VISIT_EVENT)
+
+    /** 鲸娘回复最大显示字数 */
+    fun getCompanionMaxChars(): Int =
+        prefs.getInt(ConfigKeys.KEY_COMPANION_MAX_CHARS, ConfigKeys.DEFAULT_COMPANION_MAX_CHARS)
+
+    /** 接入伙伴的指令词库：规则同 [getCmdToLlm] */
+    fun getCmdToCompanion(): List<String> {
+        val raw = prefs.getString(ConfigKeys.KEY_CMD_TO_COMPANION, "") ?: ""
+        return splitCommandWords(raw).ifEmpty { splitCommandWords(ConfigKeys.DEFAULT_CMD_TO_COMPANION) }
+    }
+
     /** 多行指令词串拆分为非空列表（trim + 去空） */
     private fun splitCommandWords(raw: String): List<String> =
         raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
@@ -470,6 +492,31 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
     /** 派发指令词库（多行文本存储，自动过滤空行） */
     fun setCmdToDshgo(words: List<String>) {
         prefs.edit().putString(ConfigKeys.KEY_CMD_TO_DSHGO, words.joinToString("\n")).apply()
+    }
+
+    /** 设置伙伴模式总开关 */
+    fun setCompanionEnabled(v: Boolean) {
+        prefs.edit().putBoolean(ConfigKeys.KEY_COMPANION_ENABLED, v).apply()
+    }
+
+    /** 设置切到伙伴模式的持续时长（毫秒），0 = 永久 */
+    fun setCompanionModeMs(v: Long) {
+        prefs.edit().putLong(ConfigKeys.KEY_COMPANION_MODE_MS, v).apply()
+    }
+
+    /** 设置对话后是否记录 visit 事件 */
+    fun setCompanionVisitEvent(v: Boolean) {
+        prefs.edit().putBoolean(ConfigKeys.KEY_COMPANION_VISIT_EVENT, v).apply()
+    }
+
+    /** 设置鲸娘回复最大显示字数 */
+    fun setCompanionMaxChars(v: Int) {
+        prefs.edit().putInt(ConfigKeys.KEY_COMPANION_MAX_CHARS, v.coerceIn(20, 300)).apply()
+    }
+
+    /** 接入伙伴的指令词库（多行文本存储，自动过滤空行） */
+    fun setCmdToCompanion(words: List<String>) {
+        prefs.edit().putString(ConfigKeys.KEY_CMD_TO_COMPANION, words.joinToString("\n")).apply()
     }
 
     // ==================== 变更监听 ====================

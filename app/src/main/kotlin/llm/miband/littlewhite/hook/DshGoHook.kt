@@ -2,7 +2,6 @@
 
 package llm.miband.littlewhite.hook
 
-import android.content.Context
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import llm.miband.littlewhite.config.ConfigStore
@@ -155,7 +154,8 @@ object BandDispatchBridge {
 
     /** 处理一条连接：四帧握手 + 命令分派；任何异常回 ERR 帧而非中断连接 */
     private fun handle(socket: Socket) {
-        socket.soTimeout = 10_000
+        // ASKC 全链路（建会话+派发+轮询+visit）可能超过 10s，放宽到 30s
+        socket.soTimeout = 30_000
         val input = DataInputStream(socket.getInputStream())
         val output = DataOutputStream(socket.getOutputStream())
         try {
@@ -173,6 +173,12 @@ object BandDispatchBridge {
                     if (query.isBlank()) return reply(output, "ERR|BAD_ARGS")
                     reply(output, dispatch(query))
                 }
+                "ASKC" -> {
+                    val query = readFrame(input)
+                    if (query.isBlank()) return reply(output, "ERR|BAD_ARGS")
+                    reply(output, companionDispatch(query))
+                }
+                "CSNAP" -> reply(output, companionSnapshot())
                 else -> reply(output, "ERR|BAD_FRAME")
             }
         } catch (t: Throwable) {
@@ -202,6 +208,220 @@ object BandDispatchBridge {
             "ERR|PROMPT_FAIL|${it.message?.take(120)}"
         }
     }
+
+    // ==================== 伙伴小屋（鲸娘语音接入） ====================
+
+    /** 伙伴会话缓存：查询到的已有伙伴 sessionId（复用，不自己创建） */
+    private val companionSessionCache = ConcurrentHashMap<String, String>()
+    private val findCompanionSessionCacheKey = "companion_session"
+
+    /**
+     * 与鲸娘对话（通用适配，模式细节全部收敛在 dsh-Go 侧）：
+     * 统一走引擎会话路径；引擎未运行（轻量模式常态）时返回 ERR|NO_TOKEN，
+     * 由模块侧 LlmClient + 内置鲸娘人设兜底。不读 dsh-Go 的加密存储。
+     */
+    private fun companionDispatch(query: String): String {
+        LogCollector.i(TAG, "伙伴对话入口 query=${query.take(40)}")
+        return fullModeDispatch(query).ifEmpty { "ERR|NO_TOKEN" }
+    }
+
+    /** 完整路径：查询已有伙伴会话 -> prompt -> 读文件回读 assistant 回复 */
+    private fun fullModeDispatch(query: String): String {
+        val base = tokenUrl.get() ?: return "ERR|NO_TOKEN"
+        val tk = token.get() ?: return "ERR|NO_TOKEN"
+        return runCatching {
+            val cookieHeader = ensureCookie(base, tk)
+            // 查询已有伙伴会话（不自己创建，复用 dsh-Go 伙伴小屋里的会话）
+            val sessionId = findCompanionSession(base, cookieHeader)
+                ?: return "ERR|NO_COMPANION_SESSION"
+            val reqId = UUID.randomUUID().toString()
+            rpc(base, cookieHeader, "session/prompt", JSONObject().apply {
+                put("request", JSONObject().apply {
+                    put("requestId", reqId)
+                    put("sessionId", sessionId)
+                    put("mode", "queue")
+                    put("content", JSONArray().put(JSONObject().put("type", "text").put("text", query)))
+                })
+            })
+            LogCollector.i(TAG, "伙伴 prompt 已提交 session=$sessionId")
+            // best-effort 状态联动
+            runCatching { visitEvent(base, cookieHeader) }
+            // 从文件系统读取 assistant 回复（dsh 引擎把会话事件持久化到文件）
+            val reply = readReplyViaProjections(base, cookieHeader, sessionId)
+            LogCollector.i(TAG, "伙伴回复 file=${if (reply.isBlank()) "空" else reply.take(40)}")
+            when {
+                reply.isBlank() -> "WAIT|"
+                else -> "OK|${cleanCompanionText(reply)}"
+            }
+        }.getOrElse {
+            LogCollector.w(TAG, "伙伴完整模式失败: ${it.message}")
+            "ERR|COMPANION_FAIL|${it.message?.take(100)}"
+        }
+    }
+
+    /** 通过 session/projections RPC 读取鲸娘回复（turnOutline[].response） */
+    private fun readReplyViaProjections(base: String, cookieHeader: String, sessionId: String): String {
+        val deadline = System.currentTimeMillis() + 15000L
+        var found = ""
+        while (System.currentTimeMillis() < deadline && found.isBlank()) {
+            found = runCatching {
+                val resp = rpc(base, cookieHeader, "session/projections", JSONObject().apply {
+                    put("request", JSONObject().apply {
+                        put("sessionId", sessionId)
+                    })
+                })
+                val values = resp.optJSONObject("values") ?: return@runCatching ""
+                val turnOutline = values.optJSONArray("turnOutline") ?: return@runCatching ""
+                for (i in turnOutline.length() - 1 downTo 0) {
+                    val turn = turnOutline.optJSONObject(i) ?: continue
+                    val response = turn.optString("response")
+                    if (response.isNotBlank()) return@runCatching response
+                }
+                ""
+            }.getOrDefault("")
+            if (found.isBlank()) {
+                try { Thread.sleep(500) } catch (_: Throwable) {}
+            }
+        }
+        return found
+    }
+
+    /** 查询已有伙伴会话（不自己创建，复用 dsh-Go 伙伴小屋里的会话） */
+    private fun findCompanionSession(base: String, cookieHeader: String): String? {
+        companionSessionCache[findCompanionSessionCacheKey]?.let { return it }
+        val sid = runCatching {
+            LogCollector.i(TAG, "查询 session/list ...")
+            // session/list 的 args 是 {_request: {}}（注意下划线前缀）
+            val resp = rpc(base, cookieHeader, "session/list", JSONObject().apply {
+                put("_request", JSONObject())
+            })
+            LogCollector.i(TAG, "session/list 响应: ${resp.toString().take(300)}")
+            val items = resp.optJSONArray("items") ?: JSONArray()
+            LogCollector.i(TAG, "session/list items=${items.length()}")
+            for (i in 0 until items.length()) {
+                val item = items.optJSONObject(i) ?: continue
+                val sid = item.optString("sessionId")
+                if (sid.isBlank()) continue
+                // agentPreset 在 projections.values.agentPreset（不是 projections.agentPreset）
+                val projections = item.optJSONObject("projections")
+                val values = projections?.optJSONObject("values")
+                val preset = values?.optString("agentPreset") ?: ""
+                LogCollector.i(TAG, "  session[$i] sid=$sid preset=$preset")
+                if (preset == "dsh-go-companion-full" || preset == "dsh-go-companion") {
+                    LogCollector.i(TAG, "找到伙伴会话 $sid preset=$preset")
+                    return sid
+                }
+            }
+            null
+        }.onFailure {
+            LogCollector.w(TAG, "session/list 查询失败: ${it.message}")
+        }.getOrNull()
+        if (sid != null) {
+            companionSessionCache[findCompanionSessionCacheKey] = sid
+        }
+        return sid
+    }
+
+    /** best-effort：向主机记录 visit 事件（心情/亲近度联动；失败静默） */
+    private fun visitEvent(base: String, cookieHeader: String) {
+        runCatching {
+            val snap = httpGet(base, "/dsh-go/v1/companion", cookieHeader)
+            val snapJson = JSONObject(snap)
+            val storeId = snapJson.optString("storeId")
+            val revision = snapJson.optInt("revision")
+            if (storeId.isBlank() || revision <= 0) return@runCatching
+            httpPost(base, "/dsh-go/v1/companion/events", cookieHeader, JSONObject().apply {
+                put("storeId", storeId)
+                put("expectedRevision", revision)
+                put("type", "visit")
+            })
+            LogCollector.i(TAG, "visit 事件已记录 storeId=${storeId.take(8)}")
+        }.onFailure {
+            LogCollector.i(TAG, "visit 事件跳过: ${it.message}")
+        }
+    }
+
+    /** 伙伴状态快照（CSNAP）：引擎会话路径的状态（轻量模式状态由 dsh-Go 侧自管，不读） */
+    private fun companionSnapshot(): String {
+        val base = tokenUrl.get() ?: return "ERR|NO_TOKEN"
+        val tk = token.get() ?: return "ERR|NO_TOKEN"
+        return runCatching {
+            val cookieHeader = ensureCookie(base, tk)
+            val snap = JSONObject(httpGet(base, "/dsh-go/v1/companion", cookieHeader))
+            val state = snap.optJSONObject("state") ?: JSONObject()
+            val fmt = { key: String, fallback: Double ->
+                String.format("%.2f", state.optDouble(key, fallback))
+            }
+            "SNAP|valence=${fmt("valence", 0.25)}|energy=${fmt("energy", 0.75)}" +
+                "|closeness=${fmt("closeness", 0.0)}|activity=${state.optString("activity", "idle")}" +
+                "|thought=${state.optString("thought", "")}"
+        }.getOrElse {
+            LogCollector.w(TAG, "状态快照失败: ${it.message}")
+            "ERR|SNAP_FAIL"
+        }
+    }
+
+    /** 清洗鲸娘回复：剥旁白行、剥舞台标记、折叠空白、截断 */
+    private fun cleanCompanionText(text: String, maxChars: Int = 100): String {
+        var t = text
+        // 旁白行 〔…〕（整行移除）
+        t = NARRATION_LINE.replace(t, "")
+        // 舞台标记 *…*
+        t = STAGE_MARK.replace(t, "")
+        // 折叠空白
+        t = t.replace(Regex("\\s+"), " ").trim()
+        return if (t.length > maxChars) t.substring(0, maxChars) else t
+    }
+
+    /** 从事件/消息 JSON 中宽容提取 assistant 文本 */
+    private fun extractAssistantText(json: String): String = runCatching {
+        val obj = JSONObject(json)
+        var text = ""
+        val role = obj.optString("role")
+        if (role == "assistant") {
+            text = obj.optString("text")
+                .ifBlank { obj.optString("content") }
+                .ifBlank { obj.optString("delta") }
+        } else {
+            // 事件信封：data 里找
+            val data = obj.optJSONObject("data")
+            if (data != null && data.optString("role") == "assistant") {
+                text = data.optString("text").ifBlank { data.optString("content") }
+            }
+        }
+        text
+    }.getOrDefault("")
+
+    /** 通用 GET（带 cookie），返回响应体文本；失败抛异常 */
+    private fun httpGet(base: String, path: String, cookieHeader: String): String = runCatching {
+        val url = URL("$base$path")
+        (url.openConnection() as HttpURLConnection).run {
+            requestMethod = "GET"
+            connectTimeout = 3000
+            readTimeout = 3000
+            setRequestProperty("Cookie", cookieHeader)
+            val code = responseCode
+            if (code !in 200..299) error("HTTP $code")
+            getInputStream().bufferedReader().use { it.readText() }
+        }
+    }.getOrThrow()
+
+    /** 通用 POST JSON（带 cookie），返回响应体文本 */
+    private fun httpPost(base: String, path: String, cookieHeader: String, body: JSONObject): String = runCatching {
+        val url = URL("$base$path")
+        (url.openConnection() as HttpURLConnection).run {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 3000
+            readTimeout = 3000
+            setRequestProperty("Cookie", cookieHeader)
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            getOutputStream().use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = responseCode
+            if (code !in 200..299) error("HTTP $code")
+            getInputStream().bufferedReader().use { it.readText() }
+        }
+    }.getOrThrow()
 
     /** token 换 cookie（进程内缓存；401 时清缓存重试一次在 ensureCookie 内处理） */
     private fun ensureCookie(base: String, tk: String): String {
@@ -304,6 +524,10 @@ object BandDispatchBridge {
 
     /** 握手密钥：与 mi-band-ai 侧 ConfigKeys.DEFAULT_DSHGO_SECRET 一致 */
     private const val MAGIC_SECRET = "R1ng0nLLM-DSHGO-2026*Secret"
+
+    // 鲸娘旁白行 〔…〕 与舞台标记 *…*
+    private val NARRATION_LINE = Regex("""〔[^〕]*〕[^\n]*\n?""")
+    private val STAGE_MARK = Regex("""\*[^*\n]+\*""")
 
     private class AtomicRef<T>(initial: T) {
         @Volatile
