@@ -34,6 +34,7 @@ local.properties
 
 # 逆向分析临时产物（APK 解包、jadx 反编译输出等，体积大且可再生）
 temp/
+tmp/
 apk/
 mihealth-reversed/
 tools/
