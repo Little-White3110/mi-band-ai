@@ -59,11 +59,8 @@ mi-band-ai/
 │           │   ├── XiaoaiAgentServer.kt # voiceassist 侧：miclaw(osbot) 会话 + fast 分派 + TCP server
 │           │   ├── XiaoaiAgentClient.kt # com.mi.health 侧：经桥向 voiceassist 请求回答
 │           │   ├── FastXiaoaiEngine.kt # fast 档：sendNlpRequest 注入 + 流式聚合 + 回显过滤 + 清洗
-│           │   ├── AsrDiagnostics.kt   # 语音链路诊断：宿主 AIVS 类探测 + 会话消息时间线（纯观测）
-│           │   ├── AsrTuningRules.kt   # AIVS 引擎配置改写规则（键名表 + 倍率放大纯函数）
-│           │   ├── AsrTuningHook.kt    # 抓手1：Hook 宿主 AivsConfig 读取点（静音阈值/录音上限）
-│           │   ├── AsrDirectiveRewriter.kt # 抓手2：入站 ExpectSpeech/ExtendSpeech 时长放大（纯函数）
-│           │   └── AsrUpstreamRewriter.kt  # 抓手3：出站 Recognize.asr 调参放大（纯函数）
+│           │   ├── AsrDiagnostics.kt   # 语音链路诊断：会话消息时间线 logger（纯观测）
+│           │   └── WebSocketInterceptor.kt # WsMessage 模型 + 消息处理器 + 回答来源回退链 + mergeQuery 多段合并
 │           ├── log/LogCollector.kt   # 日志收集（环形缓冲+文件，自动脱敏）
 │           └── ui/                   # Miuix 设置页
 │               ├── SettingsScreen.kt          # 主设置页（4 Tab，含「用手端小爱」开关+引擎下拉+状态卡片）
@@ -226,9 +223,8 @@ mi-band-ai/
 
 - 已知约束：fast 依赖混淆类名（OTA 脆弱，失效自动回退）；voiceassist 主进程需存活（省电回收后需唤醒）；同一 query 偶发被双 hook 重复注入（单槽 waiter，句末完成已缓解）。
 
-- 语音聆听延长档（新增，2026-09-04 计划落地，见 `docs/superpowers/plans/2026-09-04-asr-listen-window.md`）：
-  - 四个抓手全部实现并编译通过：①Hook 宿主 `AivsConfig` 读取点放大静音阈值/录音上限（`AsrTuningHook`）；②放大入站 `ExpectSpeech/ExtendSpeech` 时长（`AsrDirectiveRewriter`）；③放大出站 `Recognize.asr` 调参（`AsrUpstreamRewriter`）；④合并同 `dialog_id` 多段识别文本（`WebSocketInterceptor.mergeQuery`，**默认开启**，修复"覆盖丢句"缺陷）；
-  - 设置页新增「语音聆听时长」分组（延长聆听开关/停顿容忍度/录音上限/多段合并/诊断日志）；
-  - 默认值：`asr_extend_enabled=false`（保持现有行为）、`asr_extend_factor=2.5`、`asr_max_audio_seconds=60`、`asr_merge_segments=true`、`asr_diag=false`；
-  - **真机取证已完成（2026-12-03）**：probe 证实宿主无 `AivsConfig`/`Channel`（配置容器实为混淆类 `defpackage.f21`，但其唯一消费者 `ContinuousDialogHelper` 为死代码）；全程无入站 `ExpectSpeech`；出站 `Recognize` payload 为空。**症状属 H1（手环固件本地聆听窗口）**——手环经蓝牙 RCSP 下发 type-3/4 命令（stopAudioInput/ClearSession）掐断会话，手机 App 侧无协议点可延长（详见 `docs/reverse-notes.md` 第九节）；后续方向为 RCSP 蓝牙层研究，四个手机侧抓手全部证伪、自动降级，零行为影响。
+- 语音聆听延长档（2026-09-04 计划落地，见 `docs/superpowers/plans/2026-09-04-asr-listen-window.md`；真机取证后于 2026-12-03 清理，commit `4f2c3c8`）：
+  - **保留**：诊断时间线（`AsrDiagnostics`，设置页「语音链路诊断日志」开关，`asr_diag` 默认关）与多段识别合并（`WebSocketInterceptor.mergeQuery`，`asr_merge_segments` 默认开，修复"覆盖丢句"缺陷）；
+  - **已删除（真机证伪）**：抓手 1/2/3（`AsrTuningHook`/`AsrDirectiveRewriter`/`AsrUpstreamRewriter` 及 `asr_extend_*` 配置键、设置页「延长聆听窗口」开关）——宿主无 `AivsConfig`、无入站 `ExpectSpeech`、出站 `Recognize` payload 为空，均无生效路径；
+  - **取证结论（2026-12-03，真机 dlg=8bdfa0c…/83bfde…+宿主 APK 反编译）**：**症状属 H1（手环固件本地聆听窗口）**——手环经蓝牙 RCSP 下发 type-3/4 命令（stopAudioInput/ClearSession）掐断会话，手机 App 侧无协议点可延长；宿主的 AIVS 配置容器是混淆类 `defpackage.f21`，但其唯一消费者 `ContinuousDialogHelper` 为死代码。完整证据链与 G1/G2 判定表见 `docs/reverse-notes.md` 第九节；后续方向为 RCSP 蓝牙层研究。
 

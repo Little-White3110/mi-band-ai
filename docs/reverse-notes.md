@@ -404,6 +404,11 @@ adb logcat | Select-String "ASR-DIAG"
 
 ### 四个抓手的落地清单
 
+> **清理记录（2026-12-03，commit `4f2c3c8`）**：抓手 1/2/3 已被真机证伪，代码连同独占接线
+> （`installToJsonStringHook`、`LISTENING_DIRECTIVES` 分支、`asr_extend_*` 配置键、设置页
+> 「延长聆听窗口」开关）一并删除；`AsrDiagnostics` 精简为纯会话时间线logger；仅保留
+> 抓手 4（多段合并，默认开启）与诊断日志开关。下表保留取证判定结论，文件列仅存历史。
+
 | 抓手 | 文件 | 开关 | 真机验证状态 |
 | --- | --- | --- | --- |
 | 1 改写宿主 AivsConfig 静音阈值/录音上限 | `AsrTuningHook.kt` / `AsrTuningRules.kt` | `asr_extend_enabled` | **证伪**（`AivsConfig=false`，宿主容器为混淆类 `f21` 且消费者死代码） |

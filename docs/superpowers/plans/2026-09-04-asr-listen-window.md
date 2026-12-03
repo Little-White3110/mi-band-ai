@@ -1731,6 +1731,13 @@ git commit -m "docs(asr): record listen-window evidence and adopted levers"
 手机 App 侧无协议点可延长。结论已写入 `docs/reverse-notes.md` 第九节。四个抓手代码保留、
 自动降级、开关默认关闭，零行为影响；后续方向为 RCSP 蓝牙层研究（见该节）。
 
+**清理（2026-12-03，commit `4f2c3c8`）**：按取证结论删除证伪抓手——`AsrTuningHook.kt`、
+`AsrTuningRules.kt`、`AsrDirectiveRewriter.kt`、`AsrUpstreamRewriter.kt` 四文件连同独占接线
+（`installToJsonStringHook`、`LISTENING_DIRECTIVES` 分支、`asr_extend_*` 配置键、设置页
+「延长聆听窗口」开关、proguard 四行 keep）一并移除；`AsrDiagnostics.kt` 精简为纯时间线 logger
+（删除类探测部分）。保留：诊断时间线（`asr_diag`）与多段合并（`mergeQuery`，`asr_merge_segments`）。
+`compileDebugKotlin --rerun` 与 `assembleRelease` 均 BUILD SUCCESSFUL。
+
 ### 事后复盘（计划自身的问题）
 
 | # | 问题 | 处理 |
@@ -1741,4 +1748,5 @@ git commit -m "docs(asr): record listen-window evidence and adopted levers"
 | 4 | 计划假设有 adb 设备可随时取证；实际实施时无设备 | 真机步骤全部标记"待设备"，取证命令与判定表固化进 reverse-notes 第九节，避免证据缺口被遗忘 |
 | 5 | 计划要求每 Task 用 `assembleDebug` 作编译门；主会话改用 `:app:compileDebugKotlin --rerun`（更快且等价，技能坑 #6/#9 的 Windows 原生入口实践） | 全部通过；Task 10 另跑完整 `assembleRelease` 兜底 |
 | 6 | 计划假设 H2（宿主本地 VAD）可能是主因；真机+反编译证实宿主 `ContinuousDialogHelper` 是死代码、终止由手环固件发起（**H1**） | 按预案转 RCSP 方向，未造无效抓手；诊断层（Task 2–4）价值兑现——正是它把归属层钉死 |
+| 7 | 证伪抓手一度保留（"开关默认关、零成本"），取证确认后用户要求清理 | commit `4f2c3c8` 删除三抓手及独占接线，仅留诊断与多段合并；教训：取证闭环后应尽快清理，避免死代码长期占用 review 注意力 |
 
