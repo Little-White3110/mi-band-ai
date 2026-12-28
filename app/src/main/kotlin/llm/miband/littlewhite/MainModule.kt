@@ -1,5 +1,6 @@
 package llm.miband.littlewhite
 
+import llm.miband.littlewhite.BuildConfig
 import android.content.Context
 import android.util.Log
 import io.github.libxposed.api.XposedModule
@@ -44,13 +45,13 @@ class MainModule : XposedModule() {
         if (param.packageName != TARGET_MI_HEALTH &&
             param.packageName != TARGET_VOICE_ASSIST &&
             param.packageName != TARGET_DSH_GO) return
-        log(Log.INFO, TAG, "目标包已加载: ${param.packageName}")
+        if (BuildConfig.DEBUG) log(Log.INFO, TAG, "目标包已加载: ${param.packageName}")
 
         // 确保配置/LlmClient 就绪（onModuleLoaded 若未先触发则在此补齐）
         ensureInitialized()
 
         // 尽量拿宿主 Context 落盘日志；拿不到时 LogCollector 退回内存+logcat，不影响主流程
-        hostContext()?.let { LogCollector.init(it) }
+        if (BuildConfig.DEBUG) hostContext()?.let { LogCollector.init(it) }
         // 延迟补偿宿主 Context 注入
         LlmClient.setHostContext(hostContext())
 
@@ -66,9 +67,9 @@ class MainModule : XposedModule() {
                 TARGET_VOICE_ASSIST -> VoiceAssistHook(this, cfg, classLoader).install()
                 TARGET_DSH_GO -> DshGoHook(this, cfg, classLoader).install()
             }
-            log(Log.INFO, TAG, "${param.packageName} Hook 安装流程已触发")
+            if (BuildConfig.DEBUG) log(Log.INFO, TAG, "${param.packageName} Hook 安装流程已触发")
         } catch (t: Throwable) {
-            log(Log.ERROR, TAG, "${param.packageName} Hook 安装异常", t)
+            log(Log.ERROR, TAG, "${param.packageName} Hook 安装异常：${t.javaClass.simpleName}")
         }
     }
 
@@ -76,7 +77,7 @@ class MainModule : XposedModule() {
      * 模块加载回调：模块被注入目标进程后调用一次，直接执行注入前的初始化。
      */
     override fun onModuleLoaded(param: ModuleLoadedParam) {
-        log(Log.INFO, TAG, "模块已加载, processName=${param.processName}, isSystemServer=${param.isSystemServer}")
+        if (BuildConfig.DEBUG) log(Log.INFO, TAG, "模块已加载, processName=${param.processName}, isSystemServer=${param.isSystemServer}")
         ensureInitialized()
     }
 
@@ -93,10 +94,10 @@ class MainModule : XposedModule() {
                 val cfg = ConfigStore.fromModule(this)
                 config = cfg
                 LlmClient.init(cfg, hostContext())
-                log(Log.INFO, TAG, "配置与 LlmClient 初始化完成")
+                if (BuildConfig.DEBUG) log(Log.INFO, TAG, "配置与 LlmClient 初始化完成")
             } catch (t: Throwable) {
                 // 初始化失败则放行后续逻辑（config 维持 null，由调用方兜底跳过）
-                log(Log.ERROR, TAG, "配置/LlmClient 初始化异常", t)
+                log(Log.ERROR, TAG, "配置/LlmClient 初始化异常：${t.javaClass.simpleName}")
             }
         }
     }

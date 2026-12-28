@@ -38,9 +38,6 @@ object LlmClient {
     /** 会话缓存数量阈值：超过该值才触发一次惰性清理（防止无限增长） */
     private const val MAX_SESSIONS = 64
 
-    /** 单条日志里请求/响应 body 的最大长度，超长截断避免刷屏 */
-    private const val LOG_BODY_LIMIT = 1500
-
     /** 调用历史保留上限 */
     private const val MAX_CALL_LOGS = 200
 
@@ -326,6 +323,8 @@ object LlmClient {
 
     /** 单个会话状态：消息历史 + 最后访问时间戳 */
     private class SessionState {
+        var routingId = ""
+        var endpoint = ""
         /** 历史消息（仅 user/assistant 交替，不含 system），已按 contextLength 裁剪 */
         val messages = mutableListOf<ChatMessage>()
         /** 上次调用时间戳（毫秒） */
@@ -345,10 +344,15 @@ object LlmClient {
         val now = System.currentTimeMillis()
 
         // 会话续接判定：single 模式 且 距上次调用仍在窗口内 且 有历史 -> 沿用；否则开新会话
-        val keepHistory = ctxMode == "single" &&
+        val endpoint = cfg.getBaseUrl()
+        val keepHistory = session.endpoint == endpoint && ctxMode == "single" &&
             session.messages.isNotEmpty() &&
             now - session.lastAccessMs < windowMs
-        if (!keepHistory) session.messages.clear()
+        if (!keepHistory) {
+            session.messages.clear()
+            session.endpoint = endpoint
+            session.routingId = if (ApiEndpoint.openCode(endpoint)) java.util.UUID.randomUUID().toString() else ""
+        }
 
         // —— 组装消息：system 提示 + 最近历史（裁剪）+ 本轮 user ——
         val messages = ArrayList<ChatMessage>(ctxLen + 2)
@@ -361,7 +365,7 @@ object LlmClient {
         LogCollector.i(
             TAG,
             "会话${if (keepHistory) "续接" else "新开"}（mode=$ctxMode, 距上次 ${now - session.lastAccessMs}ms）" +
-                "携带历史 ${history.size} 条 dialogId=$dialogId",
+                "携带历史 ${history.size} 条",
         )
         messages.addAll(history)
         messages.add(ChatMessage("user", text))
@@ -370,8 +374,8 @@ object LlmClient {
         val apiType = cfg.getApiType().trim().lowercase()
         val startMs = System.currentTimeMillis()
         val result = when (apiType) {
-            "anthropic" -> requestAnthropic(cfg, messages)
-            else -> requestOpenAi(cfg, messages)
+            "anthropic" -> requestAnthropic(cfg, messages, endpoint, session.routingId)
+            else -> requestOpenAi(cfg, messages, endpoint, session.routingId)
         }
         val durationMs = System.currentTimeMillis() - startMs
 
@@ -379,7 +383,7 @@ object LlmClient {
         recordCall(
             apiType = if (apiType == "anthropic") "anthropic" else "openai",
             model = cfg.getModel(),
-            querySummary = text,
+            querySummary = if (llm.miband.littlewhite.BuildConfig.DEBUG) text else "",
             promptTokens = result?.promptTokens ?: 0,
             completionTokens = result?.completionTokens ?: 0,
             durationMs = durationMs,
@@ -444,8 +448,7 @@ object LlmClient {
      * 思考模式（deepseek-reasoner）：模型自带推理，无需额外请求字段；
      * 响应中按需读取非标准的 reasoning_content 字段。
      */
-    private fun requestOpenAi(cfg: ConfigStore, messages: List<ChatMessage>): RequestResult? {
-        val baseUrl = cfg.getBaseUrl().trimEnd('/')
+    private fun requestOpenAi(cfg: ConfigStore, messages: List<ChatMessage>, baseUrl: String, routingId: String): RequestResult? {
         if (baseUrl.isEmpty()) {
             LogCollector.e(TAG, "OpenAI: baseUrl 为空，跳过请求")
             return null
@@ -461,12 +464,11 @@ object LlmClient {
         // 旧 deepseek-chat / deepseek-reasoner 模型名已弃用。
         // 仅当配置了思考相关字段时才发送，避免污染第三方 OpenAI 兼容服务。
         val thinkingOn = cfg.isThinkingMode()
-        val deepSeekStyle = cfg.getModel().contains("deepseek", ignoreCase = true) ||
-            baseUrl.contains("deepseek.com", ignoreCase = true)
+        val deepSeekStyle = ApiEndpoint.deepSeek(url)
 
         // 思考模式下 DeepSeek 文档声明 temperature/top_p 不生效：直接不传，避免歧义
-        val temperature = if (thinkingOn && deepSeekStyle) null else cfg.getTemperature()
-        val topP = if (thinkingOn && deepSeekStyle) null else cfg.getTopP()
+        val temperature = if (ApiEndpoint.openCode(url) || (thinkingOn && deepSeekStyle)) null else cfg.getTemperature()
+        val topP = if (ApiEndpoint.openCode(url) || (thinkingOn && deepSeekStyle)) null else cfg.getTopP()
 
         // 思考模式下推理 token 计入 max_tokens 总额且生成更慢：抬高上限与超时下限，
         // 否则预算会被思考过程耗尽，正式答案被截断（content 为空，只剩 reasoning_content）
@@ -480,19 +482,18 @@ object LlmClient {
             topP = topP,
             maxTokens = maxTokens,
             stream = false, // 非流式，一次取回完整回答
-            topK = cfg.getTopK()?.takeIf { it > 0 }, // 未设置或 <=0 则省略 top_k
+            topK = cfg.getTopK()?.takeIf { it > 0 && !ApiEndpoint.openCode(url) }, // 未设置或 <=0 则省略 top_k
             thinking = if (deepSeekStyle) OpenAiThinking(type = if (thinkingOn) "enabled" else "disabled") else null,
             reasoningEffort = if (thinkingOn && deepSeekStyle) cfg.getReasoningEffort() else null,
         )
         val bodyJson = json.encodeToString(OpenAiRequestBody.serializer(), body)
-        LogCollector.i(TAG, "OpenAI 请求 url=$url body=${truncate(bodyJson)}")
 
         val response = postJson(
             url = url,
             headers = mapOf(
                 "Authorization" to "Bearer $apiKey",
                 "Content-Type" to "application/json",
-            ),
+            ) + (if (routingId.isNotEmpty()) mapOf("x-opencode-session" to routingId) else emptyMap()),
             body = bodyJson,
             timeoutMs = timeoutMs,
         ) ?: return null
@@ -502,13 +503,8 @@ object LlmClient {
             val choice = resp.choices.firstOrNull()
             val message = choice?.message
             if (message == null) {
-                LogCollector.e(TAG, "OpenAI 响应缺少 choices[0].message，原文=${truncate(response)}")
+                LogCollector.e(TAG, "OpenAI 响应缺少 choices[0].message")
                 return null
-            }
-            // 仅记录推理过程，绝不作为回答内容（DeepSeek 的 reasoning_content 字段）
-            val reasoningEnabled = cfg.isThinkingMode()
-            if (reasoningEnabled && !message.reasoningContent.isNullOrBlank()) {
-                LogCollector.i(TAG, "reasoning_content: ${truncate(message.reasoningContent!!)}")
             }
             // 输出被 max_tokens 截断：答案不完整，记 WARN 提示调大 max_tokens
             if (choice.finishReason == "length") {
@@ -524,7 +520,7 @@ object LlmClient {
                 LogCollector.w(
                     TAG,
                     "OpenAI 响应 content 为空（思考预算耗尽或异常），放弃替换；" +
-                        "reasoning=${message.reasoningContent?.length ?: 0}字，原文=${truncate(response)}",
+                        "reasoning=${message.reasoningContent?.length ?: 0}字",
                 )
                 null
             } else {
@@ -536,7 +532,7 @@ object LlmClient {
                 completionTokens = usage?.completionTokens ?: 0,
             )
         } catch (t: Throwable) {
-            LogCollector.e(TAG, "OpenAI 响应解析失败，原文=${truncate(response)}", t)
+            LogCollector.e(TAG, "OpenAI 响应解析失败：${t.javaClass.simpleName}")
             null
         }
     }
@@ -547,8 +543,7 @@ object LlmClient {
      * Anthropic 请求：POST {base_url}/v1/messages。
      * 思考模式开启时请求体附加 thinking 块；响应 content 可能含 thinking 与 text 两种块。
      */
-    private fun requestAnthropic(cfg: ConfigStore, messages: List<ChatMessage>): RequestResult? {
-        val baseUrl = cfg.getBaseUrl().trimEnd('/')
+    private fun requestAnthropic(cfg: ConfigStore, messages: List<ChatMessage>, baseUrl: String, routingId: String): RequestResult? {
         if (baseUrl.isEmpty()) {
             LogCollector.e(TAG, "Anthropic: baseUrl 为空，跳过请求")
             return null
@@ -566,8 +561,7 @@ object LlmClient {
 
         // DeepSeek Anthropic 兼容端点同样支持思考模式（标准 thinking 块 + 特有 output_config.effort）
         val thinkingOn = cfg.isThinkingMode()
-        val deepSeekStyle = cfg.getModel().contains("deepseek", ignoreCase = true) ||
-            baseUrl.contains("deepseek.com", ignoreCase = true)
+        val deepSeekStyle = ApiEndpoint.deepSeek(url)
 
         // 思考模式下 temperature/top_p 不生效（DeepSeek 文档声明），直接不传
         val temperature = if (thinkingOn) null else cfg.getTemperature()
@@ -583,7 +577,7 @@ object LlmClient {
             maxTokens = maxTokens,
             temperature = temperature,
             topP = topP,
-            topK = cfg.getTopK()?.takeIf { it > 0 }, // 未设置或 <=0 则省略 top_k
+            topK = cfg.getTopK()?.takeIf { it > 0 && !ApiEndpoint.openCode(url) }, // 未设置或 <=0 则省略 top_k
             system = system?.takeIf { it.isNotBlank() },
             thinking = if (thinkingOn) {
                 // 预算 = 总上限 - 回答预留，保证 budget_tokens 严格小于 max_tokens
@@ -601,15 +595,14 @@ object LlmClient {
             },
         )
         val bodyJson = json.encodeToString(AnthropicRequestBody.serializer(), body)
-        LogCollector.i(TAG, "Anthropic 请求 url=$url body=${truncate(bodyJson)}")
 
         val response = postJson(
             url = url,
             headers = mapOf(
-                "x-api-key" to apiKey,
+                (if (ApiEndpoint.openCode(url)) "Authorization" to "Bearer $apiKey" else "x-api-key" to apiKey),
                 "anthropic-version" to "2023-06-01",
                 "Content-Type" to "application/json",
-            ),
+            ) + (if (routingId.isNotEmpty()) mapOf("x-opencode-session" to routingId) else emptyMap()),
             body = bodyJson,
             timeoutMs = timeoutMs,
         ) ?: return null
@@ -617,13 +610,10 @@ object LlmClient {
         return try {
             val resp = json.decodeFromString(AnthropicResponseBody.serializer(), response)
             // content 为块数组：可能是 [thinking, text]，只取 text 块作为回答，
-            // thinking 块仅记录日志，绝不作为回答内容
+            // 忽略 thinking 块，不写入日志
             var answer: String? = null
             for (block in resp.content) {
                 when (block.type) {
-                    "thinking" -> if (!block.thinking.isNullOrBlank()) {
-                        LogCollector.i(TAG, "thinking: ${truncate(block.thinking!!)}")
-                    }
                     "text" -> {
                         val text = block.text?.trim()
                         if (!text.isNullOrEmpty() && answer == null) answer = text
@@ -632,7 +622,7 @@ object LlmClient {
                 }
             }
             if (answer == null) {
-                LogCollector.e(TAG, "Anthropic 响应 content 中无 text 块，原文=${truncate(response)}")
+                LogCollector.e(TAG, "Anthropic 响应 content 中无 text 块")
             }
             val usage = resp.usage
             RequestResult(
@@ -641,7 +631,7 @@ object LlmClient {
                 completionTokens = usage?.outputTokens ?: 0,
             )
         } catch (t: Throwable) {
-            LogCollector.e(TAG, "Anthropic 响应解析失败，原文=${truncate(response)}", t)
+            LogCollector.e(TAG, "Anthropic 响应解析失败：${t.javaClass.simpleName}")
             null
         }
     }
@@ -681,6 +671,7 @@ object LlmClient {
             conn.doOutput = true
             conn.doInput = true
             conn.useCaches = false
+            conn.instanceFollowRedirects = false
             for ((key, value) in headers) conn.setRequestProperty(key, value)
 
             // 写入请求体（明文 key 仅出现在请求头，body 中无敏感信息）
@@ -690,22 +681,17 @@ object LlmClient {
             if (code in 200..299) {
                 conn.inputStream.use { return it.bufferedReader(Charsets.UTF_8).readText() }
             } else {
-                // 读取错误响应体（可能为空），经 LogCollector 自动脱敏后记录
-                val error = conn.errorStream?.use { it.bufferedReader(Charsets.UTF_8).readText() } ?: ""
-                LogCollector.e(TAG, "HTTP $code, url=$url, resp=${truncate(error)}")
+                conn.errorStream?.close()
+                LogCollector.e(TAG, "HTTP $code，${ApiEndpoint.hint(code)}")
                 null
             }
         } catch (t: Throwable) {
-            LogCollector.e(TAG, "网络请求失败, url=$url", t)
+            LogCollector.e(TAG, "网络请求失败：${t.javaClass.simpleName}")
             null
         } finally {
             conn?.disconnect()
         }
     }
-
-    /** 截断超长文本用于日志，避免刷屏 */
-    private fun truncate(raw: String): String =
-        if (raw.length <= LOG_BODY_LIMIT) raw else raw.take(LOG_BODY_LIMIT) + "...[截断]"
 
     // ==================== URL 拼接 ====================
 
@@ -721,8 +707,7 @@ object LlmClient {
      * - 关闭：Base URL 视为完整请求地址，直接使用。
      */
     private fun resolveApiUrl(cfg: ConfigStore, baseUrl: String, apiPath: String): String {
-        val base = baseUrl.trimEnd('/')
-        return if (cfg.isAppendApiPath()) "$base$apiPath" else base
+        return ApiEndpoint.resolve(baseUrl, apiPath, cfg.isAppendApiPath())
     }
 }
 

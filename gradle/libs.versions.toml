@@ -1,15 +1,15 @@
 # 版本目录（Version Catalog）
-# 版本组合参考自 Miuix 0.9.4-rc01 官方构建配置（compose-miuix-ui/miuix 仓库 gradle/libs.versions.toml）
-# Miuix 0.9.4-rc01 由 Kotlin 2.4.x + Compose Multiplatform 1.12.x 构建，消费端需使用同代 Kotlin 以避免元数据版本不兼容
+# 版本组合参考自 Miuix 0.9.5-rc06 官方构建配置（compose-miuix-ui/miuix 仓库 gradle/libs.versions.toml）
+# Miuix 0.9.5-rc06 由 Kotlin 2.5.x + Compose Multiplatform 1.13.x 构建，消费端需使用同代 Kotlin 以避免元数据版本不兼容
 
 [versions]
 agp = "9.3.1"
-kotlin = "2.4.10"
-composeMultiplatform = "1.12.0-rc01"
-kotlinxSerialization = "1.7.0"
+kotlin = "2.5.0"
+composeMultiplatform = "1.13.0"
+kotlinxSerialization = "1.9.0"
 androidxActivity = "1.13.0"
 libxposed = "102.0.0"
-miuix = "0.9.4-rc01"
+miuix = "0.9.5-rc06"
 
 [libraries]
 # ---- 构建工具（根工程声明）----
@@ -23,7 +23,9 @@ libxposed-service = { module = "io.github.libxposed:service", version.ref = "lib
 # ---- Miuix（小米 HyperOS 设计语言，Compose Multiplatform）----
 miuix-ui = { module = "top.yukonga.miuix.kmp:miuix-ui-android", version.ref = "miuix" }
 miuix-preference = { module = "top.yukonga.miuix.kmp:miuix-preference-android", version.ref = "miuix" }
-miuix-icons = { module = "top.yukonga.miuix.kmp:miuix-icons-android", version.ref = "miuix" }
+miuix-icons = { module = "top.yukonga.miuix.kmp:miuix-icons-symbol-android", version.ref = "miuix" }
+miuix-glass = { module = "top.yukonga.miuix.kmp:miuix-glass-android", version.ref = "miuix" }
+miuix-material = { module = "top.yukonga.miuix.kmp:miuix-material-android", version.ref = "miuix" }
 miuix-blur = { module = "top.yukonga.miuix.kmp:miuix-blur-android", version.ref = "miuix" }
 
 # ---- Compose（与 Miuix 同源使用 JetBrains Compose Multiplatform 制品，Android 目标实际提供 androidx.compose.* 类）----

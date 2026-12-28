@@ -53,7 +53,7 @@
 - **会话记忆**：60s 窗口内连续提问自动续接上下文，也可切换为独立会话
 - **多路容错 Hook**：任一拦截层成功即可工作，异常一律放行原消息
 - **Miuix 精致设置页**：主题模式 / Monet 动态取色 / 毛玻璃 / 悬浮导航栏，复刻 KernelSU Manager
-- **日志脱敏**：API Key 与 Authorization 头自动脱敏，环形缓冲 + 文件导出
+- **日志**：仅 Debug 提供诊断和日志导出。分享前请检查内容。Release 不保存语音问题摘要。
 - **配置实时生效**：跨进程 Remote Preferences，改设置无需重启手环
 
 ## 📦 使用前提
@@ -97,7 +97,7 @@
 仓库已配置 GitHub Actions 流水线（`.github/workflows/build-apk.yml`）：
 
 - 每次 push / PR 自动构建 Debug + Release APK 并上传为 Artifact；
-- 推送 `v*` 标签（如 `v0.1.0`）自动发布 GitHub Release。
+- 推送 `v*` 标签时只发布验证通过的签名 Release APK。未配置签名时，发布步骤会停止。
 
 ## 📁 项目结构
 
@@ -117,7 +117,7 @@ mi-band-ai/
 │       │   ├── XiaoaiAgentServer.kt   # miclaw(osbot)/fast 分派 + server
 │       │   ├── XiaoaiAgentClient.kt   # 手环侧经桥请求回答
 │       │   └── FastXiaoaiEngine.kt    # fast 档注入 + 流式聚合 + 回显过滤 + 清洗
-│       ├── log/LogCollector.kt        # 日志收集（环形缓冲+文件，自动脱敏）
+│       ├── log/LogCollector.kt        # 分别在 debug 和 release 源集实现
 │       └── ui/                        # Miuix 设置页（4 Tab + 主题页）
 ├── docs/
 │   ├── feasibility_report.md          # KernelSU/LSPosed 方案可行性分析
@@ -132,3 +132,17 @@ mi-band-ai/
 本项目基于 [MIT License](LICENSE) 开源。
 
 > ⚠️ 免责声明：本项目仅供学习研究，请勿用于任何可能违反小米服务条款的用途。使用造成的一切后果由使用者自行承担。
+
+### OpenCode Go 与第三方接口
+
+在配置页选择外部 LLM，先备份当前设置，再点「使用 OpenCode Go」。这会清空当前密钥并切换到 Go 订阅地址。填写对应工作区的密钥，在关于页测试连接。默认模型为 `deepseek-v4.1-flash`。每段会话使用随机标识，通过 [Go 要求的请求头](https://opencode.ai/docs/console/go/) 传给 OpenCode，不使用设备标识。不会自动回退到普通计费。
+
+自动拼接支持服务根地址、带 `/v1` 的前缀和完整 Chat Completions 或 Messages 地址。特殊路径可关闭拼接。请填写最终 HTTPS 地址，客户端不跟随重定向。切换到其他服务前清空原密钥。API 预设在设置进程使用 Android Keystore 加密，旧预设在读取后迁移。当前生效的跨进程配置仍沿用原有存储机制，授权宿主能读取当前密钥。
+
+Android 13 及以上可在「设置主题」打开「悬浮底部栏」后选择「柔光玻璃底栏」。关闭柔光可恢复原来的玻璃样式。
+
+### Release 签名
+
+本地构建可通过环境变量 `RELEASE_STORE_FILE`（绝对路径）、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 提供签名。未设置文件路径时输出未签名包。切勿将密钥库放入仓库。
+
+标签发布需在 GitHub Actions Secrets 设置 `RELEASE_STORE_BASE64`（密钥库文件的 Base64）以及上述两个密码和别名。仅标签发布任务读取签名信息。更换签名会影响已安装版本的覆盖升级。
