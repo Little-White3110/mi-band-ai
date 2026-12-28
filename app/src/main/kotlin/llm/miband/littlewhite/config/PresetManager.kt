@@ -61,10 +61,14 @@ object PresetManager {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return false
         val preset = ConfigPreset(trimmed, category, values)
-        p.edit()
-            .putString(keyOf(category, trimmed), json.encodeToString(ConfigPreset.serializer(), preset))
-            .apply()
-        return true
+        val key = keyOf(category, trimmed)
+        return try {
+            val encoded = PresetStorage.encode(key, json.encodeToString(ConfigPreset.serializer(), preset))
+            p.edit().putString(key, encoded).apply()
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /** 删除指定预设。 */
@@ -88,7 +92,10 @@ object PresetManager {
         val p = prefs ?: return null
         val raw = p.getString(keyOf(category, name.trim()), null) ?: return null
         return try {
-            json.decodeFromString(ConfigPreset.serializer(), raw).values
+            val key = keyOf(category, name.trim())
+            val values = json.decodeFromString(ConfigPreset.serializer(), PresetStorage.decode(key, raw)).values
+            if (raw.trimStart().startsWith("{")) savePreset(category, name, values)
+            values
         } catch (_: Throwable) {
             null
         }

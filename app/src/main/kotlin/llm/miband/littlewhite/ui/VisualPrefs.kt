@@ -13,6 +13,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 data class VisualPrefs(
     val enableBlur: Boolean = false,
     val enableFloatingBar: Boolean = false,
+    val softGlass: Boolean = false,
     val enableFloatingBarBlur: Boolean = false,
     val enableNavigationBadge: Boolean = true,
     val pageScale: Float = 1.0f,
@@ -42,3 +43,4 @@ fun isBlurEnabled(): Boolean = LocalEnableBlur.current
 @Composable
 @ReadOnlyComposable
 fun currentPageScale(): Float = LocalPageScale.current
+val LocalSoftGlass = staticCompositionLocalOf { false }

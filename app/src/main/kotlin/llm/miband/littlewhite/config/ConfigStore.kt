@@ -2,6 +2,7 @@
 
 package llm.miband.littlewhite.config
 
+import llm.miband.littlewhite.BuildConfig
 import android.content.SharedPreferences
 import android.util.Base64
 import io.github.libxposed.api.XposedModule
@@ -52,7 +53,7 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
     /** 自定义请求地址：空白或非法时回退默认值（避免残留脏值导致请求失败） */
     fun getBaseUrl(): String {
         val v = prefs.getString(ConfigKeys.KEY_BASE_URL, ConfigKeys.DEFAULT_BASE_URL)
-            ?.trim()?.trimEnd('/')
+            ?.trim()
         return if (v.isNullOrEmpty()) ConfigKeys.DEFAULT_BASE_URL else v
     }
 
@@ -196,7 +197,7 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
 
     /** 语音链路诊断日志开关 */
     fun getAsrDiag(): Boolean =
-        prefs.getBoolean(ConfigKeys.KEY_ASR_DIAG, ConfigKeys.DEFAULT_ASR_DIAG)
+        BuildConfig.DEBUG && prefs.getBoolean(ConfigKeys.KEY_ASR_DIAG, ConfigKeys.DEFAULT_ASR_DIAG)
 
     /** dsh-Go Agent 派发总开关 */
     fun getDshgoEnabled(): Boolean =
@@ -304,6 +305,11 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
         prefs.edit().putBoolean(ConfigKeys.KEY_FLOATING_BOTTOM_BAR, v).apply()
     }
 
+    fun isSoftGlass() = prefs.getBoolean("soft_glass_bar", false)
+    fun setSoftGlass(value: Boolean) {
+        prefs.edit().putBoolean("soft_glass_bar", value).apply()
+    }
+
     fun isFloatingBottomBarBlur(): Boolean =
         prefs.getBoolean(ConfigKeys.KEY_FLOATING_BOTTOM_BAR_BLUR, ConfigKeys.DEFAULT_FLOATING_BOTTOM_BAR_BLUR)
 
@@ -340,6 +346,17 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
 
     fun setApiType(v: String) {
         prefs.edit().putString(ConfigKeys.KEY_API_TYPE, v).apply()
+    }
+
+    /** 一次提交，避免将上一个服务的令牌发给新地址。 */
+    fun useOpenCodeGo() {
+        prefs.edit()
+            .remove(ConfigKeys.KEY_API_KEY)
+            .putString(ConfigKeys.KEY_API_TYPE, "openai")
+            .putString(ConfigKeys.KEY_BASE_URL, llm.miband.littlewhite.hook.ApiEndpoint.GO)
+            .putBoolean(ConfigKeys.KEY_APPEND_API_PATH, true)
+            .putString(ConfigKeys.KEY_MODEL, "deepseek-v4.1-flash")
+            .apply()
     }
 
     fun setBaseUrl(v: String) {

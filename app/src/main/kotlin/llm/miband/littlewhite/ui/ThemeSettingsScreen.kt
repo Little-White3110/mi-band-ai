@@ -42,18 +42,6 @@ import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Background
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
-import top.yukonga.miuix.kmp.icon.extended.CloudFill
-import top.yukonga.miuix.kmp.icon.extended.GridView
-import top.yukonga.miuix.kmp.icon.extended.Layers
-import top.yukonga.miuix.kmp.icon.extended.Pin
-import top.yukonga.miuix.kmp.icon.extended.Sidebar
-import top.yukonga.miuix.kmp.icon.extended.Theme
-import top.yukonga.miuix.kmp.icon.extended.Tune
-import top.yukonga.miuix.kmp.icon.extended.ZoomOut
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -96,6 +84,7 @@ fun ThemeSettingsScreen(
             VisualPrefs(
                 enableBlur = config.isEnableBlur(),
                 enableFloatingBar = config.isFloatingBottomBar(),
+                softGlass = config.isSoftGlass(),
                 enableFloatingBarBlur = config.isFloatingBottomBarBlur(),
                 enableNavigationBadge = config.isEnableNavigationBadge(),
                 pageScale = config.getPageScale(),
@@ -121,7 +110,7 @@ fun ThemeSettingsScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
-                            imageVector = MiuixIcons.Back,
+                            imageVector = AppIcons.Back,
                             contentDescription = "返回",
                             tint = MiuixTheme.colorScheme.onBackground,
                         )
@@ -175,7 +164,7 @@ fun ThemeSettingsScreen(
                         summary = "壁纸色调提取主题色（Monet Material You）",
                         startAction = {
                             Icon(
-                                MiuixIcons.Theme,
+                                AppIcons.Theme,
                                 modifier = Modifier.padding(end = 6.dp),
                                 contentDescription = "动态取色",
                             )
@@ -199,7 +188,7 @@ fun ThemeSettingsScreen(
                                 title = "种子色",
                                 startAction = {
                                     Icon(
-                                        MiuixIcons.Tune,
+                                        AppIcons.Tune,
                                         modifier = Modifier.padding(end = 6.dp),
                                         contentDescription = "种子色",
                                         tint = MiuixTheme.colorScheme.onBackground,
@@ -223,7 +212,7 @@ fun ThemeSettingsScreen(
                                         title = "调色板风格",
                                         startAction = {
                                             Icon(
-                                                MiuixIcons.Layers,
+                                                AppIcons.Layers,
                                                 modifier = Modifier.padding(end = 6.dp),
                                                 contentDescription = "调色板风格",
                                                 tint = MiuixTheme.colorScheme.onBackground,
@@ -240,7 +229,7 @@ fun ThemeSettingsScreen(
                                         title = "色彩规范",
                                         startAction = {
                                             Icon(
-                                                MiuixIcons.GridView,
+                                                AppIcons.GridView,
                                                 modifier = Modifier.padding(end = 6.dp),
                                                 contentDescription = "色彩规范",
                                                 tint = MiuixTheme.colorScheme.onBackground,
@@ -273,7 +262,7 @@ fun ThemeSettingsScreen(
                             summary = "顶部栏与底部栏背景模糊",
                             startAction = {
                                 Icon(
-                                    MiuixIcons.Background,
+                                    AppIcons.Background,
                                     modifier = Modifier.padding(end = 6.dp),
                                     contentDescription = "模糊效果",
                                 )
@@ -289,7 +278,7 @@ fun ThemeSettingsScreen(
                         summary = "iOS 风格悬浮胶囊底部导航栏",
                         startAction = {
                             Icon(
-                                MiuixIcons.Sidebar,
+                                AppIcons.Sidebar,
                                 modifier = Modifier.padding(end = 6.dp),
                                 contentDescription = "悬浮底部栏",
                                 tint = MiuixTheme.colorScheme.onBackground,
@@ -299,14 +288,28 @@ fun ThemeSettingsScreen(
                         onCheckedChange = { updateVisual { copy(enableFloatingBar = it) } },
                     )
 
+                    AnimatedVisibility(visible = enableFloatingBar && Build.VERSION.SDK_INT >= 33) {
+                        SwitchPreference(
+                            title = "柔光玻璃底栏",
+                            summary = "柔光混色与细边高光，关闭后恢复原有悬浮样式",
+                            startAction = {
+                                Icon(AppIcons.Layers, contentDescription = null,
+                                    modifier = Modifier.padding(end = 6.dp),
+                                    tint = MiuixTheme.colorScheme.onBackground)
+                            },
+                            checked = prefs.softGlass,
+                            onCheckedChange = { updateVisual { copy(softGlass = it) } },
+                        )
+                    }
+
                     // 玻璃效果（条件展开：悬浮底部栏开启 && SDK 33+）
-                    AnimatedVisibility(visible = enableFloatingBar && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    AnimatedVisibility(visible = enableFloatingBar && !prefs.softGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         SwitchPreference(
                             title = "玻璃效果",
                             summary = "悬浮底部栏液滴玻璃模糊效果",
                             startAction = {
                                 Icon(
-                                    MiuixIcons.CloudFill,
+                                    AppIcons.CloudFill,
                                     modifier = Modifier.padding(end = 6.dp),
                                     contentDescription = "玻璃效果",
                                     tint = MiuixTheme.colorScheme.onBackground,
@@ -323,7 +326,7 @@ fun ThemeSettingsScreen(
                         summary = "导航栏 Tab 上显示状态角标",
                         startAction = {
                             Icon(
-                                MiuixIcons.Pin,
+                                AppIcons.Pin,
                                 modifier = Modifier.padding(end = 6.dp),
                                 contentDescription = "导航角标",
                                 tint = MiuixTheme.colorScheme.onBackground,
@@ -340,7 +343,7 @@ fun ThemeSettingsScreen(
                             summary = "返回手势预览上一页",
                             startAction = {
                                 Icon(
-                                    MiuixIcons.ChevronBackward,
+                                    AppIcons.ChevronBackward,
                                     modifier = Modifier.padding(end = 6.dp),
                                     contentDescription = "预测性返回",
                                     tint = MiuixTheme.colorScheme.onBackground,
@@ -363,7 +366,7 @@ fun ThemeSettingsScreen(
                         summary = "调整界面显示密度",
                         startAction = {
                             Icon(
-                                MiuixIcons.ZoomOut,
+                                AppIcons.ZoomOut,
                                 modifier = Modifier.padding(end = 6.dp),
                                 contentDescription = "页面缩放",
                             )

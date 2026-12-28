@@ -2,6 +2,9 @@
 
 package llm.miband.littlewhite.ui
 
+import llm.miband.littlewhite.BuildConfig
+import llm.miband.littlewhite.hook.ApiEndpoint
+
 import android.content.Context
 import android.content.Intent
 import android.graphics.Paint
@@ -97,15 +100,6 @@ import top.yukonga.miuix.kmp.basic.rememberScrollBarAdapter
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Edit
-import top.yukonga.miuix.kmp.icon.extended.Hide
-import top.yukonga.miuix.kmp.icon.extended.Home
-import top.yukonga.miuix.kmp.icon.extended.Info
-import top.yukonga.miuix.kmp.icon.extended.Ok
-import top.yukonga.miuix.kmp.icon.extended.Settings
-import top.yukonga.miuix.kmp.icon.extended.Show
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeColorSpec
@@ -165,10 +159,10 @@ fun SettingsScreen(
 
     data class TabInfo(val label: String, val icon: ImageVector)
     val tabs = listOf(
-        TabInfo("状态", MiuixIcons.Home),
-        TabInfo("配置", MiuixIcons.Settings),
-        TabInfo("统计", MiuixIcons.Info),
-        TabInfo("关于", MiuixIcons.Edit),
+        TabInfo("状态", AppIcons.Home),
+        TabInfo("配置", AppIcons.Settings),
+        TabInfo("统计", AppIcons.Info),
+        TabInfo("关于", AppIcons.Edit),
     )
 
     // 主题设置页时拦截系统返回：回到主设置页而非直接退出
@@ -196,6 +190,7 @@ fun SettingsScreen(
     val enableBlur = LocalEnableBlur.current
     val enableFloatingBar = LocalEnableFloatingBar.current
     val enableFloatingBarBlur = LocalEnableFloatingBarBlur.current
+    val softGlass = LocalSoftGlass.current && android.os.Build.VERSION.SDK_INT >= 33
     val enableNavBadge = LocalEnableNavigationBadge.current
     val pageScale = LocalPageScale.current
     // 顶部栏模糊 backdrop（参考 KernelSU：blur 开启且支持时非空）
@@ -204,10 +199,7 @@ fun SettingsScreen(
     val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
     // 悬浮底栏玻璃效果 backdrop（参考 KernelSU：始终创建，pager 内容挂在上面）
     val floatingSurface = MiuixTheme.colorScheme.surface
-    val floatingBackdrop = rememberLayerBackdrop {
-        drawRect(floatingSurface)
-        drawContent()
-    }
+    val floatingBackdrop = rememberLayerBackdrop(backgroundColor = floatingSurface)
 
     Scaffold(
         topBar = {
@@ -220,7 +212,26 @@ fun SettingsScreen(
             }
         },
         bottomBar = {
-            if (enableFloatingBar) {
+            if (enableFloatingBar && softGlass) {
+                top.yukonga.miuix.kmp.glass.GlassNavigationBar(
+                    items = tabs.mapIndexed { i, tab ->
+                        top.yukonga.miuix.kmp.glass.GlassNavigationItem(
+                            icon = tab.icon, label = tab.label,
+                            badge = if (enableNavBadge && i == 0) ({
+                                Badge(
+                                    containerColor = if (binding != null) Color(0xFF34C759) else MiuixTheme.colorScheme.error,
+                                    modifier = Modifier.offset(x = 10.dp, y = (-3).dp).size(6.dp),
+                                )
+                            }) else null,
+                        )
+                    },
+                    selectedIndex = pagerState.currentPage,
+                    onSelect = { i -> scope.launch { pagerState.animateScrollToPage(i) } },
+                    backdrop = floatingBackdrop,
+                    selectedColor = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+                )
+            } else if (enableFloatingBar) {
                 // 悬浮胶囊底部导航栏（居中显示，参考 KernelSU FloatingBottomBar）
                 Box(
                     modifier = Modifier.fillMaxWidth(),
@@ -301,7 +312,7 @@ fun SettingsScreen(
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.then(
-                    if (enableFloatingBar && enableFloatingBarBlur) {
+                    if (enableFloatingBar && (enableFloatingBarBlur || softGlass)) {
                         Modifier.layerBackdrop(floatingBackdrop)
                     } else {
                         Modifier
@@ -447,7 +458,7 @@ private fun StatusTabContent(
                             ) {
                                 Icon(
                                     modifier = Modifier.size(110.dp),
-                                    imageVector = if (activated) MiuixIcons.Ok else MiuixIcons.Close,
+                                    imageVector = if (activated) AppIcons.Ok else AppIcons.Close,
                                     tint = if (activated) {
                                         Color(0xFF36D167)
                                     } else {
@@ -1178,32 +1189,60 @@ private fun ConfigTabContent(
                                 config.setApiType(if (index == 1) "anthropic" else "openai")
                             },
                         )
-                        TextInputField(
-                            initialValue = config.getBaseUrl(),
-                            label = "Base URL",
-                            placeholder = "https://api.deepseek.com",
-                            onValueChange = { config.setBaseUrl(it) },
-                        )
                         var appendApiPath by remember { mutableStateOf(config.isAppendApiPath()) }
+                        var endpoint by remember { mutableStateOf(config.getBaseUrl()) }
+                        var presetRevision by remember { mutableStateOf(0) }
+                        ArrowPreference(
+                            title = "使用 OpenCode Go",
+                            summary = "切换到 Go 订阅接口和 deepseek-v4.1-flash，清空当前密钥。请先确认已备份。",
+                            onClick = {
+                                config.useOpenCodeGo()
+                                apiTypeIndex = 0
+                                appendApiPath = true
+                                endpoint = ApiEndpoint.GO
+                                presetRevision++
+                            },
+                        )
+                        androidx.compose.runtime.key(presetRevision) {
+                            TextInputField(
+                                initialValue = endpoint,
+                                label = "Base URL",
+                                wrapAddress = true,
+                                onValueChange = {
+                                    endpoint = it
+                                    config.setBaseUrl(it)
+                                },
+                            )
+                        }
+                        val path = if (apiTypeIndex == 1) "/v1/messages" else "/v1/chat/completions"
+                        val preview = ApiEndpoint.resolve(endpoint, path, appendApiPath).substringBefore('?').substringBefore('#').replace(Regex("//[^/]*@"), "//***@")
+                        val route = when {
+                            endpoint.isBlank() -> "请填写服务地址"
+                            ApiEndpoint.openCode(endpoint) && preview.contains("/inference/go/") -> "Go 订阅 · $preview"
+                            ApiEndpoint.openCode(endpoint) -> "请核对计费渠道，当前未使用 Go 路径 · $preview"
+                            else -> preview
+                        }
                         SwitchPreference(
                             title = "自动拼接 API 路径",
-                            summary = "开启：自动补全 /v1/chat/completions 或 /v1/messages；关闭：Base URL 作为完整地址直接使用",
+                            summary = "请求地址 · $route",
                             checked = appendApiPath,
                             onCheckedChange = {
                                 appendApiPath = it
                                 config.setAppendApiPath(it)
                             },
                         )
-                        ApiKeyField(
-                            initialValue = config.getApiKey(),
-                            onValueChange = { config.setApiKey(it) },
-                        )
-                        TextInputField(
-                            initialValue = config.getModel(),
-                            label = "模型",
-                            placeholder = "deepseek-v4-flash",
-                            onValueChange = { config.setModel(it) },
-                        )
+                        androidx.compose.runtime.key(presetRevision, 1) {
+                            ApiKeyField(
+                                initialValue = config.getApiKey(),
+                                onValueChange = { config.setApiKey(it) },
+                            )
+                            TextInputField(
+                                initialValue = config.getModel(),
+                                label = "模型",
+
+                                onValueChange = { config.setModel(it) },
+                            )
+                        }
                     }
                     PresetSection(
                         category = PresetManager.CATEGORY_API,
@@ -1361,16 +1400,18 @@ private fun ConfigTabContent(
                                 config.setAsrMergeSegments(it)
                             },
                         )
-                        var asrDiag by remember { mutableStateOf(config.getAsrDiag()) }
-                        SwitchPreference(
-                            title = "语音链路诊断日志",
-                            summary = "记录一次会话的全部语音协议消息与时长字段，用于排查识别提前结束；排查完建议关闭",
-                            checked = asrDiag,
-                            onCheckedChange = {
-                                asrDiag = it
-                                config.setAsrDiag(it)
-                            },
-                        )
+                        if (BuildConfig.DEBUG) {
+                            var asrDiag by remember { mutableStateOf(config.getAsrDiag()) }
+                            SwitchPreference(
+                                title = "语音链路诊断日志",
+                                summary = "记录一次会话的全部语音协议消息与时长字段，用于排查识别提前结束；排查完建议关闭",
+                                checked = asrDiag,
+                                onCheckedChange = {
+                                    asrDiag = it
+                                    config.setAsrDiag(it)
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -1567,7 +1608,7 @@ private fun StatsTabContent(
                         }
                         if (stats.recentCalls.isEmpty()) {
                             Text(
-                                text = "暂无调用记录。手环真实调用（Hook 进程）的统计通过日志记录，可导出日志查看",
+                                text = "暂无调用记录",
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                                 fontSize = MiuixTheme.textStyles.body2.fontSize,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -1578,7 +1619,7 @@ private fun StatsTabContent(
                                     .format(java.util.Date(call.timestamp))
                                 val status = if (call.success) "✓" else "✗"
                                 Text(
-                                    text = "$time $status ${call.model} · ${call.promptTokens}+${call.completionTokens}tk · ${call.querySummary}",
+                                    text = "$time $status ${call.model} · ${call.promptTokens}+${call.completionTokens}tk" + if (BuildConfig.DEBUG) " · ${call.querySummary}" else "",
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                                     fontSize = MiuixTheme.textStyles.body2.fontSize,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -1658,50 +1699,52 @@ private fun AboutTabContent(
             state = listState,
             contentPadding = contentPadding,
         ) {
-            // ---------- 分组 1：日志 ----------
-            item(key = "logTitle") {
-                SmallTitle("日志")
-            }
-            item(key = "log") {
-                Card(modifier = Modifier.padding(horizontal = 12.dp)) {
-                    ArrowPreference(
-                        title = "导出日志",
-                        summary = "通过系统分享发送日志文件",
-                        onClick = {
-                            scope.launch(Dispatchers.IO) {
-                                val file = LogCollector.exportLogFile()
-                                withContext(Dispatchers.Main) {
-                                    if (file != null) {
-                                        // 通过 FileProvider 生成 content:// Uri，交给系统分享
-                                        val uri = runCatching {
-                                            FileProvider.getUriForFile(
-                                                context,
-                                                "${context.packageName}.fileprovider",
-                                                file,
-                                            )
-                                        }.getOrNull()
-                                        if (uri != null) {
-                                            val share = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_STREAM, uri)
-                                                putExtra(Intent.EXTRA_TEXT, "环上LLM 日志文件")
-                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                            }
-                                            runCatching {
-                                                context.startActivity(Intent.createChooser(share, "分享日志"))
-                                            }.onFailure {
-                                                Toast.makeText(context, "未找到可分享的应用", Toast.LENGTH_SHORT).show()
+            if (BuildConfig.DEBUG) {
+                // ---------- 分组 1：日志 ----------
+                item(key = "logTitle") {
+                    SmallTitle("日志")
+                }
+                item(key = "log") {
+                    Card(modifier = Modifier.padding(horizontal = 12.dp)) {
+                        ArrowPreference(
+                            title = "导出日志",
+                            summary = "通过系统分享发送日志文件",
+                            onClick = {
+                                scope.launch(Dispatchers.IO) {
+                                    val file = LogCollector.exportLogFile()
+                                    withContext(Dispatchers.Main) {
+                                        if (file != null) {
+                                            // 通过 FileProvider 生成 content:// Uri，交给系统分享
+                                            val uri = runCatching {
+                                                FileProvider.getUriForFile(
+                                                    context,
+                                                    "${context.packageName}.fileprovider",
+                                                    file,
+                                                )
+                                            }.getOrNull()
+                                            if (uri != null) {
+                                                val share = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                                    putExtra(Intent.EXTRA_TEXT, "环上LLM 日志文件")
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                runCatching {
+                                                    context.startActivity(Intent.createChooser(share, "分享日志"))
+                                                }.onFailure {
+                                                    Toast.makeText(context, "未找到可分享的应用", Toast.LENGTH_SHORT).show()
+                                                }
+                                            } else {
+                                                Toast.makeText(context, "日志导出失败", Toast.LENGTH_SHORT).show()
                                             }
                                         } else {
                                             Toast.makeText(context, "日志导出失败", Toast.LENGTH_SHORT).show()
                                         }
-                                    } else {
-                                        Toast.makeText(context, "日志导出失败", Toast.LENGTH_SHORT).show()
                                     }
                                 }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
                 }
             }
 
@@ -1744,7 +1787,10 @@ private fun AboutTabContent(
                         },
                     )
                     Text(
-                        text = "环上LLM · 版本 0.1.1",
+                        text = remember(context) {
+                            val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                            "环上LLM · 版本 $version"
+                        },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         fontSize = MiuixTheme.textStyles.body2.fontSize,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -1816,7 +1862,7 @@ private fun PresetSection(
                     PresetManager.applyPreset(config, values)
                     onPresetApplied()
                     Toast.makeText(context, "已应用预设「$name」", Toast.LENGTH_SHORT).show()
-                }
+                } ?: Toast.makeText(context, "无法读取预设", Toast.LENGTH_SHORT).show()
             }
         },
     )
@@ -1868,11 +1914,15 @@ private fun PresetSection(
                     onClick = {
                         val name = saveName.trim()
                         if (name.isNotEmpty()) {
-                            PresetManager.savePreset(
+                            val saved = PresetManager.savePreset(
                                 category,
                                 name,
                                 PresetManager.exportValues(config, category),
                             )
+                            if (!saved) {
+                                Toast.makeText(context, "无法安全保存预设", Toast.LENGTH_SHORT).show()
+                                return@TextButton
+                            }
                             presets = PresetManager.listPresets(category)
                             saveName = ""
                             showSaveDialog = false
@@ -1889,25 +1939,37 @@ private fun PresetSection(
 // 输入组件 —— 自定义文本/数字/可空输入框
 // ====================================================================
 
+@Composable
+private fun FieldNote(note: String) {
+    Text(
+        text = note,
+        fontSize = MiuixTheme.textStyles.body2.fontSize,
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+    )
+}
+
 /** 单行文本输入：Base URL / 模型 等字符串配置 */
 @Composable
 private fun TextInputField(
     initialValue: String,
     label: String,
     placeholder: String = "",
+    wrapAddress: Boolean = false,
     singleLine: Boolean = true,
     onValueChange: (String) -> Unit,
 ) {
     var text by remember(initialValue) { mutableStateOf(initialValue) }
-    val effectiveLabel = if (placeholder.isEmpty()) label else "$label（$placeholder）"
+    if (placeholder.isNotBlank()) FieldNote(placeholder)
     TextField(
         value = text,
         onValueChange = { input ->
-            text = input
-            onValueChange(input)
+            val value = if (wrapAddress) input.replace("\n", "").replace("\r", "") else input
+            text = value
+            onValueChange(value)
         },
-        label = effectiveLabel,
-        singleLine = singleLine,
+        label = label,
+        singleLine = singleLine && !wrapAddress,
         minLines = if (singleLine) 1 else 3,
         modifier = Modifier
             .fillMaxWidth()
@@ -1940,7 +2002,7 @@ private fun ApiKeyField(
         trailingIcon = {
             IconButton(onClick = { visible = !visible }) {
                 Icon(
-                    imageVector = if (visible) MiuixIcons.Hide else MiuixIcons.Show,
+                    imageVector = if (visible) AppIcons.Hide else AppIcons.Show,
                     contentDescription = if (visible) "隐藏 API Key" else "显示 API Key",
                 )
             }
@@ -1959,13 +2021,14 @@ private fun NumberInputField(
     onValueChange: (Int) -> Unit,
 ) {
     var text by remember(initialValue) { mutableStateOf(initialValue.toString()) }
+    if ("（" in label) FieldNote(label)
     TextField(
         value = text,
         onValueChange = { input ->
             text = input
             input.toIntOrNull()?.let { onValueChange(it) }
         },
-        label = label,
+        label = label.substringBefore("（"),
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier
@@ -1982,6 +2045,7 @@ private fun NullableIntInputField(
     onValueChange: (Int?) -> Unit,
 ) {
     var text by remember(initialValue) { mutableStateOf(initialValue?.toString() ?: "") }
+    if ("（" in label) FieldNote(label)
     TextField(
         value = text,
         onValueChange = { input ->
@@ -1992,7 +2056,7 @@ private fun NullableIntInputField(
                 input.toIntOrNull()?.let { onValueChange(it) }
             }
         },
-        label = label,
+        label = label.substringBefore("（"),
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier
@@ -2009,6 +2073,7 @@ private fun DecimalInputField(
     onValueChange: (Float?) -> Unit,
 ) {
     var text by remember(initialValue) { mutableStateOf(initialValue?.toString() ?: "") }
+    if ("（" in label) FieldNote(label)
     TextField(
         value = text,
         onValueChange = { input ->
@@ -2019,7 +2084,7 @@ private fun DecimalInputField(
                 input.toFloatOrNull()?.let { onValueChange(it) }
             }
         },
-        label = label,
+        label = label.substringBefore("（"),
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         modifier = Modifier

@@ -9,10 +9,10 @@ plugins {
 android {
     namespace = "llm.miband.littlewhite"
     // AGP 9.x 的 compileSdk 表达式 DSL。
-    // libxposed 102 要求 compileSdk>=37，使用子系统 37.0（platforms/android-37.0）
+    // Miuix 0.9.5-rc06 要求 compileSdk >= 37.2（platforms/android-37.2）
     compileSdk {
         version = release(37) {
-            minorApiLevel = 0
+            minorApiLevel = 2
         }
     }
 
@@ -20,18 +20,27 @@ android {
         applicationId = "llm.miband.littlewhite"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.2.0"
+        versionCode = 6
+        versionName = "0.2.2"
+    }
+
+    // 发布签名由维护者在项目之外提供。未配置时仅生成 unsigned APK。
+    val releaseStore = providers.environmentVariable("RELEASE_STORE_FILE").orNull
+    if (!releaseStore.isNullOrBlank()) {
+        signingConfigs.create("production") {
+            storeFile = file(releaseStore)
+            storePassword = providers.environmentVariable("RELEASE_STORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("RELEASE_KEY_ALIAS").get()
+            keyPassword = providers.environmentVariable("RELEASE_KEY_PASSWORD").get()
+        }
     }
 
     buildTypes {
         release {
             // 现代 Xposed API 模块建议开启混淆以隐藏实现细节
             isMinifyEnabled = true
-            isShrinkResources = false
-            // 复用 debug 签名（Android SDK 自带 debug.keystore，本地与 CI 均可用），
-            // 保证 Release 产物为已签名 APK，可直接安装。开源模块无需维护专属密钥。
-            signingConfig = signingConfigs.getByName("debug")
+            isShrinkResources = true
+            signingConfig = signingConfigs.findByName("production")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -49,6 +58,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -64,6 +74,8 @@ dependencies {
     implementation(libs.miuix.preference)
     implementation(libs.miuix.icons)
     implementation(libs.miuix.blur)
+    implementation(libs.miuix.material)
+    implementation(libs.miuix.glass)
 
     // ---- AndroidX Activity + Compose ----
     implementation(libs.androidx.activity.compose)

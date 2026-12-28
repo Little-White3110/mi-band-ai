@@ -24,6 +24,7 @@ import llm.miband.littlewhite.ui.AppTheme
 import llm.miband.littlewhite.ui.LocalEnableBlur
 import llm.miband.littlewhite.ui.LocalEnableFloatingBar
 import llm.miband.littlewhite.ui.LocalEnableFloatingBarBlur
+import llm.miband.littlewhite.ui.LocalSoftGlass
 import llm.miband.littlewhite.ui.LocalEnableNavigationBadge
 import llm.miband.littlewhite.ui.LocalPageScale
 import llm.miband.littlewhite.ui.SettingsScreen
@@ -54,7 +55,7 @@ class SettingsActivity : ComponentActivity() {
         // 状态栏图标反色由 AppTheme 按明暗模式显式控制
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        LogCollector.init(applicationContext)
+        if (BuildConfig.DEBUG) LogCollector.init(applicationContext)
 
         setContent {
             val binding = rememberLsposedBinding()
@@ -85,6 +86,7 @@ class SettingsActivity : ComponentActivity() {
                     visualPrefs = VisualPrefs(
                         enableBlur = cfg.isEnableBlur(),
                         enableFloatingBar = cfg.isFloatingBottomBar(),
+                        softGlass = cfg.isSoftGlass(),
                         enableFloatingBarBlur = cfg.isFloatingBottomBarBlur(),
                         enableNavigationBadge = cfg.isEnableNavigationBadge(),
                         pageScale = cfg.getPageScale(),
@@ -105,6 +107,7 @@ class SettingsActivity : ComponentActivity() {
                 CompositionLocalProvider(
                     LocalEnableBlur provides visualPrefs.enableBlur,
                     LocalEnableFloatingBar provides visualPrefs.enableFloatingBar,
+                    LocalSoftGlass provides visualPrefs.softGlass,
                     LocalEnableFloatingBarBlur provides visualPrefs.enableFloatingBarBlur,
                     LocalEnableNavigationBadge provides visualPrefs.enableNavigationBadge,
                     LocalPageScale provides visualPrefs.pageScale,
@@ -141,6 +144,7 @@ class SettingsActivity : ComponentActivity() {
                             binding?.config?.let { cfg ->
                                 cfg.setEnableBlur(prefs.enableBlur)
                                 cfg.setFloatingBottomBar(prefs.enableFloatingBar)
+                                cfg.setSoftGlass(prefs.softGlass)
                                 cfg.setFloatingBottomBarBlur(prefs.enableFloatingBarBlur)
                                 cfg.setEnableNavigationBadge(prefs.enableNavigationBadge)
                                 cfg.setPageScale(prefs.pageScale)

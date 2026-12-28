@@ -9,12 +9,7 @@
     public <init>();
 }
 
-# 保留 Miuix / Compose 相关类（Compose 运行时本身有自己的混淆规则，通常无需手动处理，
-# 但避免过度混淆导致运行时反射失效，此处保留 Miuix 包）
--keep class top.yukonga.miuix.** { *; }
--keep class androidx.compose.** { *; }
--dontwarn top.yukonga.miuix.**
-
+# Compose 和 Miuix 使用库自带的 consumer rules。
 # 保留 kotlinx.serialization 生成的序列化器
 -keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod
 -keepclassmembers class **$$serializer { *; }
@@ -25,5 +20,10 @@
 -keep class llm.miband.littlewhite.hook.Bridge { *; }
 -keep class llm.miband.littlewhite.hook.FastXiaoaiEngine { *; }
 
-# 语音聆听延长：反射/Hook 装配的类需保留原名
--keep class llm.miband.littlewhite.hook.AsrDiagnostics { *; }
+# 生产包不记录调试内容，移除调用以及只用于构造日志的表达式。
+-assumenosideeffects class llm.miband.littlewhite.log.LogCollector {
+    public void i(...);
+    public void w(...);
+    public void e(...);
+    public void init(...);
+}
