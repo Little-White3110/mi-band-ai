@@ -9,10 +9,10 @@ plugins {
 android {
     namespace = "llm.miband.littlewhite"
     // AGP 9.x 的 compileSdk 表达式 DSL。
-    // libxposed 102 要求 compileSdk>=37，使用子系统 37.0（platforms/android-37.0）
+    // Miuix 0.9.5-rc06 要求 compileSdk >= 37.2（platforms/android-37.2）
     compileSdk {
         version = release(37) {
-            minorApiLevel = 0
+            minorApiLevel = 2
         }
     }
 

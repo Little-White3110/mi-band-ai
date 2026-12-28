@@ -31,13 +31,13 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # 项目 compileSdk = 37.0（AGP 表达式 DSL: release(37) { minorApiLevel = 0 }），
-      # 对应 SDK 包名为 platforms;android-37.0（注意带 .0 后缀），runner 预装不含，需手动安装
-      - name: Install Android SDK Platform 37.0
+      # 项目 compileSdk = 37.2（AGP 表达式 DSL: release(37) { minorApiLevel = 2 }），
+      # 对应 SDK 包名为 platforms;android-37.2（注意带 .2 后缀），runner 预装不含，需手动安装
+      - name: Install Android SDK Platform 37.2
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          "$SDKMANAGER" --install "platforms;android-37.0"
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platforms;android-37.2"
 
       # 官方 Gradle 配置 + 依赖缓存，加速重复构建
       - name: Set up Gradle
